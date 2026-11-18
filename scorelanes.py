@@ -6,7 +6,7 @@ import json
 import re
 import sys
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from math import lcm
 from pathlib import Path
@@ -29,7 +29,7 @@ DURATIONS = {Fraction(2 ** (dots + 1) - 1, denominator * 2 ** dots): (name, dots
 BEAMS = {"b": "begin", "c": "continue", "e": "end", ">": "forward hook", "<": "backward hook"}
 BAR = {"double": "light-light", "final": "light-heavy", "single": "regular"}
 PITCH = re.compile(r"(~?)([A-G])(bb|##|b|#)?([0-9])(~?)")
-EVENT = re.compile(r"(\([^()]+\)|~?[A-G][b#]{0,2}[0-9]|r)=(\d+/\d+)(?:\{stem=(up|down|none)\})?(?:\{beam=([bce<>]+)\})?(~?)")
+EVENT = re.compile(r"(\([^()]+\)|~?[A-G][b#]{0,2}[0-9]|r)=(\d+/\d+)(?:\*([1-9]\d*):([1-9]\d*)(?:@([1-9]\d*/[1-9]\d*))?)?(?:\{stem=(up|down|none)\})?(?:\{beam=([bce<>]+)\})?((?:\{t[+-][1-9]\d*(?:,[^{} ]+)?\})*)(~?)")
 LANE = re.compile(r"(P[1-9]\d*) s([1-9]\d*) v([1-9]\d*) m([1-9]\d*): (.+)")
 CLEF = r"(?:[GF][1-5](?:[+-]1)?|C[1-5])"
 PART = re.compile(rf'(P[1-9]\d*) ("(?:[^"\\]|\\.)*") key=(-?\d+) clefs=({CLEF}(?:,{CLEF})*)'
@@ -52,6 +52,73 @@ class Transpose:
 
 
 @dataclass(frozen=True)
+class TimeModification:
+    actual: int
+    normal: int
+    unit: Fraction | None = None
+
+    @property
+    def scale(self):
+        return Fraction(self.normal, self.actual)
+
+    def text(self):
+        unit = "@" + ratio(self.unit) if self.unit is not None else ""
+        return f"*{self.actual}:{self.normal}{unit}"
+
+
+# Canonical field order and MusicXML defaults for graphical group endpoints.
+TUPLET_STYLE = {
+    "bracket": ("yes", "no"), "placement": ("above", "below"),
+    "show-number": ("actual", "both", "none"), "show-type": ("none", "actual", "both"),
+    "line-shape": ("straight", "curved"),
+}
+TUPLET_DEFAULT = {"show-number": "actual", "show-type": "none", "line-shape": "straight"}
+
+
+@dataclass(frozen=True)
+class TupletMark:
+    kind: str
+    number: int
+    fields: tuple = ()
+
+    def text(self):
+        sign = "+" if self.kind == "start" else "-"
+        options = "".join(f",{k}={v}" for k, v in self.fields)
+        return f"{{t{sign}{self.number}{options}}}"
+
+
+def make_mark(kind, number, fields):
+    require(kind in ("start", "stop") and number > 0, "invalid tuplet endpoint")
+    for k, v in fields.items():
+        if k in TUPLET_STYLE:
+            require(v in TUPLET_STYLE[k], f"invalid tuplet {k}")
+        else:
+            require(k in ("actual", "normal"), "unknown tuplet field")
+            match = re.fullmatch(r"([1-9]\d*|_)(?:@([1-9]\d*/[1-9]\d*))?", v)
+            require(match and (match[1] != "_" or match[2]), "invalid tuplet display")
+            if match[2]:
+                unit = Fraction(match[2])
+                require(unit in DURATIONS, "unsupported tuplet display unit")
+                fields[k] = match[1] + "@" + ratio(unit)
+    options = tuple((k, fields[k]) for k in (*TUPLET_STYLE, "actual", "normal")
+                    if k in fields and fields[k] != TUPLET_DEFAULT.get(k))
+    return TupletMark(kind, number, options)
+
+
+def read_marks(tokens):
+    marks = []
+    for token in re.findall(r"\{t([+-])([^{}]+)\}", tokens):
+        number, *options = token[1].split(",")
+        fields = {}
+        for option in options:
+            key, sep, value = option.partition("=")
+            require(sep and key not in fields, "invalid or duplicate tuplet option")
+            fields[key] = value
+        marks.append(make_mark("start" if token[0] == "+" else "stop", int(number), fields))
+    return tuple(marks)
+
+
+@dataclass(frozen=True)
 class Event:
     onset: Fraction
     duration: Fraction
@@ -59,6 +126,12 @@ class Event:
     stem: str = ""
     full_rest: bool = False
     beams: str = ""  # one mark per beam level, primary first
+    timing: TimeModification | None = None
+    tuplets: tuple[TupletMark, ...] = ()
+
+    @property
+    def written(self):
+        return self.duration / self.timing.scale if self.timing else self.duration
 
 
 @dataclass
@@ -103,7 +176,8 @@ class Score:
             require(count in (None, len(measures)), "parts have different measure counts")
             count = len(measures)
             require(set(part.bars) <= set(measures), f"{pid}: barline outside score")
-            for (m, staff, voice), events in part.lanes.items():
+            groups = defaultdict(set)
+            for (m, staff, voice), events in sorted(part.lanes.items()):
                 label = f"{pid} s{staff} v{voice} m{m}"
                 require(1 <= staff <= len(part.clefs) and voice > 0, f"{label}: invalid lane")
                 end = 0
@@ -113,21 +187,63 @@ class Score:
                     require(event.onset >= end and event.duration > 0, f"{label}: overlapping or empty event")
                     end = event.onset + event.duration
                     require(end <= self.length, f"{label}: event beyond bar")
+                    active = groups[staff, voice]
+                    for mark in event.tuplets:
+                        if mark.kind == "start":
+                            require(mark.number not in active, f"{label}: duplicate tuplet start")
+                            active.add(mark.number)
+                        else:
+                            require(mark.number in active, f"{label}: unmatched tuplet stop")
+                            active.remove(mark.number)
+                    if event.timing:
+                        require(event.timing.actual > 0 and event.timing.normal > 0 and
+                                (event.timing.unit is None or event.timing.unit in DURATIONS),
+                                f"{label}: invalid time modification")
                     if event.full_rest:
+                        require(not event.timing and not event.tuplets, f"{label}: tuplet on measure rest")
                         require(event.duration == self.length and not event.pitches, f"{label}: invalid measure rest")
                     else:
-                        require(event.duration in DURATIONS, f"{label}: unsupported written duration")
+                        require(event.written in DURATIONS, f"{label}: unsupported written duration")
                     require(not event.stem or event.pitches, f"{label}: stem on rest")
                     if event.beams or open_beams:
                         require(event.pitches and not event.full_rest, f"{label}: beam on rest")
-                        denominator = BASE[DURATIONS[event.duration][0]]
+                        denominator = BASE[DURATIONS[event.written][0]]
                         require(len(event.beams) <= denominator.bit_length() - 3, f"{label}: too many beam levels")
                         incoming = {i for i, mark in enumerate(event.beams) if mark in "ce"}
                         require(incoming == open_beams, f"{label}: unmatched beam endpoint")
                         require(not event.beams or event.beams[0] in "bce", f"{label}: isolated primary hook")
                         open_beams = {i for i, mark in enumerate(event.beams) if mark in "bc"}
                 require(not open_beams, f"{label}: unclosed beam")
+            require(not any(groups.values()), f"{pid}: unclosed tuplet")
         return count
+
+
+def canonical_tuplets(score):
+    """Assign graphical IDs by lane and lifespan; source XML number values are arbitrary."""
+    for part in score.parts.values():
+        lanes = defaultdict(dict)
+        for (_, staff, voice), events in sorted(part.lanes.items()):
+            active = lanes[staff, voice]
+            for i, event in enumerate(events):
+                timing = event.timing
+                if timing and timing.unit == event.written:
+                    timing = replace(timing, unit=None)
+                if not event.tuplets and timing is event.timing:
+                    continue
+                marks = []
+                for mark in event.tuplets:
+                    if mark.kind == "start":
+                        require(mark.number not in active, "duplicate tuplet start")
+                        level = 1
+                        while level in active.values():
+                            level += 1
+                        active[mark.number] = level
+                    else:
+                        require(mark.number in active, "unmatched tuplet stop")
+                        level = active.pop(mark.number)
+                    marks.append(replace(mark, number=level))
+                events[i] = replace(event, timing=timing, tuplets=tuple(marks))
+    return score
 
 
 def ratio(value):
@@ -136,7 +252,7 @@ def ratio(value):
 
 def read_lanes(source):
     lines = [line.strip() for line in source.splitlines() if line.strip()]
-    require(len(lines) >= 3 and lines[0] in ("scorelanes 0.1", "scorelanes 0.2", "scorelanes 0.3") and lines[1].startswith("time="),
+    require(len(lines) >= 3 and lines[0] in ("scorelanes 0.1", "scorelanes 0.2", "scorelanes 0.3", "scorelanes 0.4") and lines[1].startswith("time="),
             "expected ScoreLanes version and time header")
     score = Score(lines[1][5:], {})
     for index, line in enumerate(lines[2:], 3):
@@ -144,7 +260,7 @@ def read_lanes(source):
             if match := PART.fullmatch(line):
                 pid, name, key, clefs, steps, chromatic, octaves = match.groups()
                 values = tuple(clefs.split(","))
-                require(lines[0] == "scorelanes 0.3" or (chromatic is None and all(len(c) == 2 for c in values)),
+                require(lines[0] in ("scorelanes 0.3", "scorelanes 0.4") or (chromatic is None and all(len(c) == 2 for c in values)),
                         "octave clefs and transposition require ScoreLanes 0.3")
                 transpose = None if chromatic is None else Transpose(
                     None if steps == "_" else int(steps), int(chromatic), int(octaves or 0))
@@ -177,7 +293,10 @@ def read_lanes(source):
                 else:
                     match = EVENT.match(body, pos)
                     require(match, f"invalid event near {body[pos:]!r}")
-                    head, dur, stem, beams, tie = match.groups()
+                    head, dur, actual, normal, unit, stem, beams, marks, tie = match.groups()
+                    require(not (actual or marks) or lines[0] == "scorelanes 0.4", "tuplets require ScoreLanes 0.4")
+                    timing = TimeModification(int(actual), int(normal), Fraction(unit) if unit else None) if actual else None
+                    duration = Fraction(dur) * (timing.scale if timing else 1)
                     require(not beams or lines[0] != "scorelanes 0.1", "beams require ScoreLanes 0.2")
                     if head.startswith("("):
                         pitches = head[1:-1].split()
@@ -188,7 +307,8 @@ def read_lanes(source):
                     else:
                         pitches = [head + tie]
                     require(all(PITCH.fullmatch(p) for p in pitches), "unsupported pitch")
-                    event = Event(onset, Fraction(dur), tuple(pitches), stem or "", beams=beams or "")
+                    event = Event(onset, duration, tuple(pitches), stem or "", beams=beams or "",
+                                  timing=timing, tuplets=read_marks(marks))
                     pos = match.end()
                 events.append(event)
                 cursor = onset + event.duration
@@ -198,6 +318,7 @@ def read_lanes(source):
             score.parts[pid].lanes[key] = events
         except (ValueError, ZeroDivisionError) as exc:
             raise FormatError(f"line {index}: {exc}") from exc
+    canonical_tuplets(score)
     score.validate()
     return score
 
@@ -206,7 +327,8 @@ def write_lanes(score):
     count = score.validate()
     beamed = any(e.beams for p in score.parts.values() for lane in p.lanes.values() for e in lane)
     extended = any(p.transpose is not None or any(len(c) > 2 for c in p.clefs) for p in score.parts.values())
-    version = "0.3" if extended else "0.2" if beamed else "0.1"
+    tuplets = any(e.timing or e.tuplets for p in score.parts.values() for lane in p.lanes.values() for e in lane)
+    version = "0.4" if tuplets else "0.3" if extended else "0.2" if beamed else "0.1"
     lines = [f"scorelanes {version}", f"time={score.time}"]
     for pid, p in score.parts.items():
         interval = f" transpose={p.transpose.text()}" if p.transpose is not None else ""
@@ -232,7 +354,9 @@ def write_lanes(score):
                             head = "(" + " ".join(e.pitches) + ")" if e.pitches else "r"
                         stem = "{stem=" + e.stem + "}" if e.stem else ""
                         beams = "{beam=" + e.beams + "}" if e.beams else ""
-                        tokens.append(f"{head}={ratio(e.duration)}{stem}{beams}{tail}")
+                        timing = e.timing.text() if e.timing else ""
+                        groups = "".join(mark.text() for mark in e.tuplets)
+                        tokens.append(f"{head}={ratio(e.written)}{timing}{stem}{beams}{groups}{tail}")
                     cursor = e.onset + e.duration
                 lines.append(f"{pid} s{staff} v{voice} m{m}: {' '.join(tokens)}")
             if m in p.bars:
@@ -310,20 +434,29 @@ def write_xml(score):
                             add(note, "tie", type=kind)
                         add(note, "voice", voice)
                         if not e.full_rest:
-                            name, dots = DURATIONS[e.duration]
+                            name, dots = DURATIONS[e.written]
                             add(note, "type", name)
                             for _ in range(dots):
                                 add(note, "dot")
+                        if e.timing:
+                            mod = add(note, "time-modification")
+                            add(mod, "actual-notes", e.timing.actual)
+                            add(mod, "normal-notes", e.timing.normal)
+                            if e.timing.unit is not None:
+                                write_unit(mod, "normal", e.timing.unit)
                         if e.stem:
                             add(note, "stem", e.stem)
                         add(note, "staff", staff)
                         if i == 0:
                             for level, mark in enumerate(e.beams, 1):
                                 add(note, "beam", BEAMS[mark], number=str(level))
-                        if ties:
+                        if ties or (i == 0 and e.tuplets):
                             marks = add(note, "notations")
                             for kind in ties:
                                 add(marks, "tied", type=kind)
+                            if i == 0:
+                                for mark in e.tuplets:
+                                    write_mark(marks, mark)
                     cursor = e.onset + e.duration
             if m in p.bars:
                 add(add(measure, "barline", location="right"), "bar-style", BAR[p.bars[m]])
@@ -339,13 +472,17 @@ XML_SHAPES = {
     "attributes": ("divisions key time staves clef* transpose", ""), "key": ("fifths", ""),
     "time": ("beats beat-type", ""), "clef": ("sign line clef-octave-change", "number"),
     "transpose": ("diatonic chromatic octave-change", ""),
-    "note": ("chord pitch rest duration tie* voice type dot* stem staff beam* notations", ""),
+    "note": ("chord pitch rest duration tie* voice type dot* time-modification stem staff beam* notations", ""),
     "pitch": ("step alter octave", ""), "rest": ("", "measure"), "tie": ("", "type"),
-    "notations": ("tied*", ""), "tied": ("", "type"),
+    "notations": ("tied* tuplet*", ""),
+    "time-modification": ("actual-notes normal-notes normal-type normal-dot*", ""),
+    "tuplet": ("tuplet-actual tuplet-normal", "type number " + " ".join(TUPLET_STYLE)),
+    "tuplet-actual": ("tuplet-number tuplet-type tuplet-dot*", ""),
+    "tuplet-normal": ("tuplet-number tuplet-type tuplet-dot*", ""), "tied": ("", "type"),
     "forward": ("duration", ""), "backup": ("duration", ""),
     "barline": ("bar-style", "location"),
 }
-TEXT_TAGS = set("part-name divisions fifths beats beat-type staves sign line step alter octave duration voice type stem staff bar-style diatonic chromatic octave-change clef-octave-change".split())
+TEXT_TAGS = set("actual-notes normal-notes normal-type tuplet-type tuplet-number part-name divisions fifths beats beat-type staves sign line step alter octave duration voice type stem staff bar-style diatonic chromatic octave-change clef-octave-change".split())
 
 
 def check_shape(node):
@@ -381,6 +518,46 @@ def tie_types(nodes):
     return set(kinds)
 
 
+def read_unit(node, prefix):
+    name = node.findtext(prefix + "-type")
+    dots = len(node.findall(prefix + "-dot"))
+    if name is None:
+        require(not dots, f"{prefix}-dot without type")
+        return None
+    require(name in BASE and dots <= 2, f"unsupported {prefix} unit")
+    return Fraction(2 ** (dots + 1) - 1, BASE[name] * 2 ** dots)
+
+
+def write_unit(node, prefix, unit):
+    name, dots = DURATIONS[unit]
+    add(node, prefix + "-type", name)
+    for _ in range(dots):
+        add(node, prefix + "-dot")
+
+
+def xml_mark(node):
+    fields = {k: v for k, v in node.attrib.items() if k in TUPLET_STYLE}
+    for side in node:
+        count = side.findtext("tuplet-number", "_")
+        unit = read_unit(side, "tuplet")
+        fields[side.tag.removeprefix("tuplet-")] = count + ("@" + ratio(unit) if unit else "")
+    return make_mark(node.get("type"), int(node.get("number", "1")), fields)
+
+
+def write_mark(parent, mark):
+    node = add(parent, "tuplet", type=mark.kind, number=str(mark.number))
+    for key, value in mark.fields:
+        if key in TUPLET_STYLE:
+            node.set(key, value)
+        else:
+            side = add(node, "tuplet-" + key)
+            count, _, unit = value.partition("@")
+            if count != "_":
+                add(side, "tuplet-number", count)
+            if unit:
+                write_unit(side, "tuplet", Fraction(unit))
+
+
 def xml_event(note, onset, duration):
     pitch = note.find("pitch")
     rest = note.find("rest")
@@ -391,10 +568,18 @@ def xml_event(note, onset, duration):
     require(stem in ("", "up", "down", "none"), "unsupported stem")
     written = note.findtext("type")
     dots = len(note.findall("dot"))
+    mod = note.find("time-modification")
+    timing = None
+    if mod is not None:
+        actual = int(required(mod, "actual-notes"))
+        normal = int(required(mod, "normal-notes"))
+        require(actual > 0 and normal > 0, "nonpositive time modification")
+        timing = TimeModification(actual, normal, read_unit(mod, "normal"))
+    tuplets = tuple(xml_mark(n) for n in note.findall("notations/tuplet"))
     if full_rest:
         require(written in (None, "whole") and dots == 0, "unsupported displayed measure rest")
     else:
-        require(DURATIONS.get(duration) == (written, dots), "written type/dots and duration must agree")
+        require(DURATIONS.get(duration / timing.scale if timing else duration) == (written, dots), "written type/dots and duration must agree")
     ties = tie_types(note.findall("tie"))
     require(ties == tie_types(note.findall("notations/tied")), "sound and notation ties must agree")
     levels = {}
@@ -407,14 +592,14 @@ def xml_event(note, onset, duration):
     if rest is not None:
         require(not beams, "unsupported beamed rest")
         require(not ties and note.find("chord") is None, "tied rest or rest in chord")
-        return Event(onset, duration, stem=stem, full_rest=full_rest)
+        return Event(onset, duration, stem=stem, full_rest=full_rest, timing=timing, tuplets=tuplets)
     alter = int(pitch.findtext("alter", "0"))
     require(-2 <= alter <= 2, "unsupported alteration")
     accidental = "#" * alter if alter > 0 else "b" * -alter
     spelling = ("~" if "stop" in ties else "") + required(pitch, "step") + accidental + required(pitch, "octave")
     spelling += "~" if "start" in ties else ""
     require(PITCH.fullmatch(spelling), "unsupported pitch")
-    return Event(onset, duration, (spelling,), stem, beams=beams)
+    return Event(onset, duration, (spelling,), stem, beams=beams, timing=timing, tuplets=tuplets)
 
 
 def read_part(measures, name, score):
@@ -482,7 +667,11 @@ def read_part(measures, name, score):
                         extra = xml_event(node, root.onset, duration)
                         require(root.duration == duration and root.stem == extra.stem, "mixed duration or stem within chord")
                         require(not extra.beams or root.beams == extra.beams, "conflicting chord beams")
-                        events[-1] = Event(root.onset, duration, root.pitches + extra.pitches, root.stem, beams=root.beams)
+                        require(root.timing == extra.timing, "conflicting chord tuplet timing")
+                        require(not root.tuplets or not extra.tuplets or root.tuplets == extra.tuplets,
+                                "conflicting chord tuplet marks")
+                        events[-1] = replace(root, pitches=root.pitches + extra.pitches,
+                                             tuplets=root.tuplets or extra.tuplets)
                     previous_lane = lane
         except (ValueError, ZeroDivisionError) as exc:
             raise FormatError(f"m{m}: {exc}") from exc
@@ -512,6 +701,7 @@ def read_xml(source):
             score.parts[f"P{i}"] = read_part(body.findall("measure"), required(declaration, "part-name"), score)
         except (ValueError, ZeroDivisionError) as exc:
             raise FormatError(f"{ids[i - 1]}: {exc}") from exc
+    canonical_tuplets(score)
     score.validate()
     return score
 

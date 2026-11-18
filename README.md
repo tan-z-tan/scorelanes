@@ -2,7 +2,7 @@
 
 ScoreLanes writes each voice in a measure as one line of text. It is designed for reading, editing and predicting polyphonic scores with a limited token budget. The aim is to preserve the notation people use in everyday sheet music while making omissions measurable.
 
-**Draft 0.3** reads a defined subset of MusicXML 3.1 and 4.0 and exports MusicXML 4.0. Within that subset, conversion preserves written pitches, rhythm, voice and staff assignment, chord membership, octave-marked clefs, part transposition, ties, stem directions, beam levels and hooks, complete-measure rests and right barlines. The examples below demonstrate the token savings for these scores. Coverage of a representative music collection is still unmeasured.
+**Draft 0.4** reads a defined subset of MusicXML 3.1 and 4.0 and exports MusicXML 4.0. Within that subset, conversion preserves written pitches, rhythm, voice and staff assignment, chord membership, octave-marked clefs, part transposition, ties, arbitrary tuplet ratios and nested group boundaries, stem directions, beam levels and hooks, complete-measure rests and right barlines. The examples below demonstrate the token savings for these scores. Coverage of a representative music collection is still unmeasured.
 
 ![Two bars in 3/4. The upper staff has two voices and tied notes. The lower staff has a complete-measure rest followed by a dotted half rest.](examples/two-voices.png)
 
@@ -26,6 +26,12 @@ In the first two chords, the D stays tied while the other pitch changes. On the 
 ![Two bars of piano music with upward and downward stems and short secondary beam hooks](examples/beam-study.png)
 
 The upper voice starts with two sixteenths and an eighth. Their marks are `bb`, `ce`, `e`: both beams begin on the chord, the second beam ends on the next note, and the primary beam ends on the eighth. A short left-pointing hook in the first bar is `e<`; its right-pointing counterpart in the second bar is `b>`. [Read the complete score](examples/beam-study.scorelanes)
+
+### Tuplets
+
+![A quintuplet, a septuplet and a triplet containing a rest](examples/tuplet-study.png)
+
+`C5=1/8*5:4` is a written eighth in the time of one tenth of a whole note. Five such eighths fill two quarter beats. Bracket endpoints and printed counts are independent of the timing ratio, including for nested groups. [ScoreLanes example](examples/tuplet-study.scorelanes) · [MusicXML](examples/tuplet-study.musicxml) · [Tuplet syntax](SPEC.md#tuplets)
 
 ### Octave clefs and transposing instruments
 

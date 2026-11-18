@@ -1,0 +1,7 @@
+scorelanes 0.4
+time=2/4
+P1 "Tuplet study" key=0 clefs=G2
+P1 s1 v1 m1: C5=1/8*5:4{t+1,bracket=yes} D5=1/8*5:4 E5=1/8*5:4 G5=1/8*5:4 F5=1/8*5:4{t-1}
+P1 s1 v1 m2: E5=1/8*7:4{t+1,bracket=yes} D5=1/8*7:4 B4=1/8*7:4 A4=1/8*7:4 B4=1/8*7:4 D5=1/8*7:4 C5=1/8*7:4{t-1}
+P1 s1 v1 m3: (C5 E5)=1/8*3:2{t+1,bracket=yes} r=1/8*3:2 G4=1/8*3:2{t-1} C5=1/4
+P1 m3: bar=final

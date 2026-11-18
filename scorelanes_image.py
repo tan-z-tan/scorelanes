@@ -41,7 +41,7 @@ def read_target(text, *, transpositions=None, part_names=None):
     lines = text.splitlines()
     if not lines or lines[0] != HEADER:
         raise FormatError(f"expected {HEADER}")
-    score = read_lanes("\n".join(["scorelanes 0.3", *_pitch_lines(lines[1:], 1)]))
+    score = read_lanes("\n".join(["scorelanes 0.4", *_pitch_lines(lines[1:], 1)]))
     if write_target(score) != text:
         raise FormatError("noncanonical image target")
     for pid, interval in (transpositions or {}).items():
