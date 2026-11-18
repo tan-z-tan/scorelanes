@@ -31,6 +31,10 @@ The upper voice starts with two sixteenths and an eighth. Their marks are `bb`, 
 
 In the tenor and clarinet example, the tenor uses `clefs=G2-1` for the treble clef with an 8 below it. The clarinet uses `transpose=-1,-2` to sound a written D4 as C4. Both parts sound C4 on the first beat. [ScoreLanes example](examples/tenor-and-clarinet.scorelanes) · [Equivalent MusicXML](examples/tenor-and-clarinet.musicxml)
 
+### Image training labels
+
+For an image transcription with instrument names hidden, `scorelanes_image.write_target(score)` generates one target spelling. A note at the ordinary treble C5 position is always written C5, even under an octave-marked treble clef. The clef carries the octave sign once. Instrument context can be attached when converting back to MusicXML. [Image transcription rules](SPEC.md#canonical-image-transcription)
+
 ## Try it
 
 The converter uses Python 3.9 or later and the standard library. Run these commands from the repository root.
