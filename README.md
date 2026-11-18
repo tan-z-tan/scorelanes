@@ -2,7 +2,7 @@
 
 ScoreLanes writes each voice in a measure as one line of text. It is designed for reading, editing and predicting polyphonic scores with a limited token budget. The aim is to preserve the notation people use in everyday sheet music while making omissions measurable.
 
-**Draft 0.1** implements a small, explicit MusicXML 4.0 subset. Within that subset, conversion preserves written pitches, rhythm, voice and staff assignment, chord membership, ties, stem directions, complete-measure rests and right barlines. The two examples below demonstrate the token savings for these scores. Coverage of a representative music collection is still unmeasured.
+**Draft 0.2** reads a defined subset of MusicXML 3.1 and 4.0 and exports MusicXML 4.0. Within that subset, conversion preserves written pitches, rhythm, voice and staff assignment, chord membership, ties, stem directions, beam levels and hooks, complete-measure rests and right barlines. The examples below demonstrate the token savings for these scores. Coverage of a representative music collection is still unmeasured.
 
 ![Two bars in 3/4. The upper staff has two voices and tied notes. The lower staff has a complete-measure rest followed by a dotted half rest.](examples/two-voices.png)
 
@@ -21,6 +21,12 @@ P1 m2: bar=final
 
 In the first two chords, the D stays tied while the other pitch changes. On the lower staff, both rests last three beats. `R` preserves the complete-measure rest in bar 1. The ordinary `r=3/4` preserves the dotted half rest in bar 2. [MusicXML for the same score](examples/two-voices.musicxml)
 
+### Reading a beam group
+
+![Two bars of piano music with upward and downward stems and short secondary beam hooks](examples/beam-study.png)
+
+The upper voice starts with two sixteenths and an eighth. Their marks are `bb`, `ce`, `e`: both beams begin on the chord, the second beam ends on the next note, and the primary beam ends on the eighth. A short left-pointing hook in the first bar is `e<`; its right-pointing counterpart in the second bar is `b>`. [Read the complete score](examples/beam-study.scorelanes)
+
 ## Try it
 
 The converter uses Python 3.9 or later and the standard library. Run these commands from the repository root.
@@ -31,7 +37,7 @@ python3 scorelanes.py to-xml examples/two-voices.scorelanes > piano.musicxml
 python3 -m unittest discover -s tests -v
 ```
 
-The reference importer reports unsupported markup. For example, a beam on a note produces an error with its part and measure so a caller can locate the exception. The specification describes the accepted inputs, the meaning of equality after conversion and the next coverage measurement. [Draft specification](SPEC.md)
+The reference importer reports unsupported markup. For example, a feathered beam produces an error with its part and measure so a caller can locate the exception. The specification describes the accepted inputs, the meaning of equality after conversion and the next coverage measurement. [Draft specification](SPEC.md)
 
 ## Token counts
 
@@ -39,6 +45,8 @@ Both columns count the **complete score** with the same tokenizer. The MusicXML 
 
 | Original example | Tokenizer | ScoreLanes | Compact MusicXML |
 |---|---|---:|---:|
+| Piano, beam study | cl100k_base | 373 | 1,527 |
+| Piano, beam study | o200k_base | 374 | 1,543 |
 | Piano, two voices | cl100k_base | 207 | 877 |
 | Piano, two voices | o200k_base | 208 | 885 |
 | Flute and viola | cl100k_base | 198 | 746 |
@@ -48,4 +56,4 @@ These are general-purpose text tokenizer counts. The compression ratio depends o
 
 ## Origins
 
-ScoreLanes develops the measure-and-voice organization of lanes-seq into a standalone score format. This repository contains a newly written specification and converter. Both short pieces were composed for the examples. The piano image was engraved from its paired MusicXML with MuseScore 4. The mapping follows the public [MusicXML 4.0 reference](https://www.w3.org/2021/06/musicxml40/).
+ScoreLanes develops the measure-and-voice organization of lanes-seq into a standalone score format. This repository contains a newly written specification and converter. The short pieces were composed for the examples. MuseScore 4 engraved the 3/4 piano image. The beam study was engraved with musicxml-layout. The mapping follows the public [MusicXML 4.0 reference](https://www.w3.org/2021/06/musicxml40/).

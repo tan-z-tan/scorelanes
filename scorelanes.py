@@ -1,4 +1,4 @@
-"""ScoreLanes draft 0.1 reference converter. Python 3.9+, standard library only."""
+"""ScoreLanes draft reference converter. Python 3.9+, standard library only."""
 from __future__ import annotations
 
 import argparse
@@ -26,9 +26,10 @@ BASE = {"whole": 1, "half": 2, "quarter": 4, "eighth": 8, "16th": 16,
         "32nd": 32, "64th": 64, "128th": 128}
 DURATIONS = {Fraction(2 ** (dots + 1) - 1, denominator * 2 ** dots): (name, dots)
              for name, denominator in BASE.items() for dots in range(3)}
+BEAMS = {"b": "begin", "c": "continue", "e": "end", ">": "forward hook", "<": "backward hook"}
 BAR = {"double": "light-light", "final": "light-heavy", "single": "regular"}
 PITCH = re.compile(r"(~?)([A-G])(bb|##|b|#)?([0-9])(~?)")
-EVENT = re.compile(r"(\([^()]+\)|~?[A-G][b#]{0,2}[0-9]|r)=(\d+/\d+)(?:\{stem=(up|down|none)\})?(~?)")
+EVENT = re.compile(r"(\([^()]+\)|~?[A-G][b#]{0,2}[0-9]|r)=(\d+/\d+)(?:\{stem=(up|down|none)\})?(?:\{beam=([bce<>]+)\})?(~?)")
 LANE = re.compile(r"(P[1-9]\d*) s([1-9]\d*) v([1-9]\d*) m([1-9]\d*): (.+)")
 PART = re.compile(r'(P[1-9]\d*) ("(?:[^"\\]|\\.)*") key=(-?\d+) clefs=([GFC][1-5](?:,[GFC][1-5])*)')
 
@@ -40,6 +41,7 @@ class Event:
     pitches: tuple[str, ...] = ()  # engraved order, with optional incoming/outgoing ties
     stem: str = ""
     full_rest: bool = False
+    beams: str = ""  # one mark per beam level, primary first
 
 
 @dataclass
@@ -85,7 +87,9 @@ class Score:
                 label = f"{pid} s{staff} v{voice} m{m}"
                 require(1 <= staff <= len(part.clefs) and voice > 0, f"{label}: invalid lane")
                 end = 0
+                open_beams = set()
                 for event in events:
+                    require(not open_beams or event.onset == end, f"{label}: gap in beam")
                     require(event.onset >= end and event.duration > 0, f"{label}: overlapping or empty event")
                     end = event.onset + event.duration
                     require(end <= self.length, f"{label}: event beyond bar")
@@ -94,6 +98,15 @@ class Score:
                     else:
                         require(event.duration in DURATIONS, f"{label}: unsupported written duration")
                     require(not event.stem or event.pitches, f"{label}: stem on rest")
+                    if event.beams or open_beams:
+                        require(event.pitches and not event.full_rest, f"{label}: beam on rest")
+                        denominator = BASE[DURATIONS[event.duration][0]]
+                        require(len(event.beams) <= denominator.bit_length() - 3, f"{label}: too many beam levels")
+                        incoming = {i for i, mark in enumerate(event.beams) if mark in "ce"}
+                        require(incoming == open_beams, f"{label}: unmatched beam endpoint")
+                        require(not event.beams or event.beams[0] in "bce", f"{label}: isolated primary hook")
+                        open_beams = {i for i, mark in enumerate(event.beams) if mark in "bc"}
+                require(not open_beams, f"{label}: unclosed beam")
         return count
 
 
@@ -103,8 +116,8 @@ def ratio(value):
 
 def read_lanes(source):
     lines = [line.strip() for line in source.splitlines() if line.strip()]
-    require(len(lines) >= 3 and lines[0] == "scorelanes 0.1" and lines[1].startswith("time="),
-            "expected scorelanes 0.1 and time header")
+    require(len(lines) >= 3 and lines[0] in ("scorelanes 0.1", "scorelanes 0.2") and lines[1].startswith("time="),
+            "expected ScoreLanes version and time header")
     score = Score(lines[1][5:], {})
     for index, line in enumerate(lines[2:], 3):
         try:
@@ -139,7 +152,8 @@ def read_lanes(source):
                 else:
                     match = EVENT.match(body, pos)
                     require(match, f"invalid event near {body[pos:]!r}")
-                    head, dur, stem, tie = match.groups()
+                    head, dur, stem, beams, tie = match.groups()
+                    require(not beams or lines[0] == "scorelanes 0.2", "beams require ScoreLanes 0.2")
                     if head.startswith("("):
                         pitches = head[1:-1].split()
                         require(len(pitches) >= 2 and not tie, "write chord ties on individual pitches")
@@ -149,7 +163,7 @@ def read_lanes(source):
                     else:
                         pitches = [head + tie]
                     require(all(PITCH.fullmatch(p) for p in pitches), "unsupported pitch")
-                    event = Event(onset, Fraction(dur), tuple(pitches), stem or "")
+                    event = Event(onset, Fraction(dur), tuple(pitches), stem or "", beams=beams or "")
                     pos = match.end()
                 events.append(event)
                 cursor = onset + event.duration
@@ -165,7 +179,8 @@ def read_lanes(source):
 
 def write_lanes(score):
     count = score.validate()
-    lines = ["scorelanes 0.1", f"time={score.time}"]
+    beamed = any(e.beams for p in score.parts.values() for lane in p.lanes.values() for e in lane)
+    lines = ["scorelanes 0.2" if beamed else "scorelanes 0.1", f"time={score.time}"]
     for pid, p in score.parts.items():
         lines.append(f"{pid} {json.dumps(p.name, ensure_ascii=False)} key={p.key} clefs={','.join(p.clefs)}")
     grouped = {pid: p.lanes_by_measure() for pid, p in score.parts.items()}
@@ -188,7 +203,8 @@ def write_lanes(score):
                         else:
                             head = "(" + " ".join(e.pitches) + ")" if e.pitches else "r"
                         stem = "{stem=" + e.stem + "}" if e.stem else ""
-                        tokens.append(f"{head}={ratio(e.duration)}{stem}{tail}")
+                        beams = "{beam=" + e.beams + "}" if e.beams else ""
+                        tokens.append(f"{head}={ratio(e.duration)}{stem}{beams}{tail}")
                     cursor = e.onset + e.duration
                 lines.append(f"{pid} s{staff} v{voice} m{m}: {' '.join(tokens)}")
             if m in p.bars:
@@ -264,6 +280,9 @@ def write_xml(score):
                         if e.stem:
                             add(note, "stem", e.stem)
                         add(note, "staff", staff)
+                        if i == 0:
+                            for level, mark in enumerate(e.beams, 1):
+                                add(note, "beam", BEAMS[mark], number=str(level))
                         if ties:
                             marks = add(note, "notations")
                             for kind in ties:
@@ -282,7 +301,7 @@ XML_SHAPES = {
     "part": ("measure*", "id"), "measure": ("attributes note* backup* forward* barline", "number"),
     "attributes": ("divisions key time staves clef*", ""), "key": ("fifths", ""),
     "time": ("beats beat-type", ""), "clef": ("sign line", "number"),
-    "note": ("chord pitch rest duration tie* voice type dot* stem staff notations", ""),
+    "note": ("chord pitch rest duration tie* voice type dot* stem staff beam* notations", ""),
     "pitch": ("step alter octave", ""), "rest": ("", "measure"), "tie": ("", "type"),
     "notations": ("tied*", ""), "tied": ("", "type"),
     "forward": ("duration", ""), "backup": ("duration", ""),
@@ -292,6 +311,10 @@ TEXT_TAGS = set("part-name divisions fifths beats beat-type staves sign line ste
 
 
 def check_shape(node):
+    if node.tag == "beam":
+        require(set(node.attrib) <= {"number"} and not len(node), "unsupported markup on <beam>")
+        require(node.text in BEAMS.values(), "unsupported beam value")
+        return
     if node.tag in TEXT_TAGS:
         require(not node.attrib and not len(node), f"unsupported markup on <{node.tag}>")
         return
@@ -336,7 +359,15 @@ def xml_event(note, onset, duration):
         require(DURATIONS.get(duration) == (written, dots), "written type/dots and duration must agree")
     ties = tie_types(note.findall("tie"))
     require(ties == tie_types(note.findall("notations/tied")), "sound and notation ties must agree")
+    levels = {}
+    for beam in note.findall("beam"):
+        level = int(beam.get("number", "1"))
+        require(level > 0 and level not in levels, "invalid or duplicate beam level")
+        levels[level] = next(k for k, v in BEAMS.items() if v == beam.text)
+    require(sorted(levels) == list(range(1, len(levels) + 1)), "non-contiguous beam levels")
+    beams = "".join(levels[i] for i in sorted(levels))
     if rest is not None:
+        require(not beams, "unsupported beamed rest")
         require(not ties and note.find("chord") is None, "tied rest or rest in chord")
         return Event(onset, duration, stem=stem, full_rest=full_rest)
     alter = int(pitch.findtext("alter", "0"))
@@ -345,7 +376,7 @@ def xml_event(note, onset, duration):
     spelling = ("~" if "stop" in ties else "") + required(pitch, "step") + accidental + required(pitch, "octave")
     spelling += "~" if "start" in ties else ""
     require(PITCH.fullmatch(spelling), "unsupported pitch")
-    return Event(onset, duration, (spelling,), stem)
+    return Event(onset, duration, (spelling,), stem, beams=beams)
 
 
 def read_part(measures, name, score):
@@ -402,7 +433,8 @@ def read_part(measures, name, score):
                         root = events[-1]
                         extra = xml_event(node, root.onset, duration)
                         require(root.duration == duration and root.stem == extra.stem, "mixed duration or stem within chord")
-                        events[-1] = Event(root.onset, duration, root.pitches + extra.pitches, root.stem)
+                        require(not extra.beams or root.beams == extra.beams, "conflicting chord beams")
+                        events[-1] = Event(root.onset, duration, root.pitches + extra.pitches, root.stem, beams=root.beams)
                     previous_lane = lane
         except (ValueError, ZeroDivisionError) as exc:
             raise FormatError(f"m{m}: {exc}") from exc
@@ -413,7 +445,7 @@ def read_part(measures, name, score):
 
 def read_xml(source):
     root = ET.fromstring(source)
-    require(root.tag == "score-partwise" and root.get("version") == "4.0", "expected MusicXML 4.0 score-partwise")
+    require(root.tag == "score-partwise" and root.get("version") in ("3.1", "4.0"), "expected MusicXML 3.1 or 4.0 score-partwise")
     # Check the envelope first. Each measure is checked with part/measure diagnostics below.
     for part_node in root.findall("part"):
         require(set(part_node.attrib) == {"id"} and all(m.tag == "measure" for m in part_node),

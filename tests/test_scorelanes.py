@@ -44,6 +44,25 @@ class ScoreLanesTests(unittest.TestCase):
         self.assertEqual(last.findtext("stem"), "none")
         self.assertEqual(write_lanes(read_xml(ET.tostring(xml))), text)
 
+    def test_musicxml_31_beams_and_chord(self):
+        xml = (EXAMPLES / "beam-study.musicxml").read_text().replace('version="4.0"', 'version="3.1"')
+        score = read_xml(xml)
+        events = score.parts["P1"].lanes[1, 1, 1]
+        self.assertEqual([e.beams for e in events[:5]], ["bb", "ce", "e", "b", "e<"])
+        self.assertEqual(score.parts["P1"].lanes[2, 1, 1][0].beams, "b>")
+        root = write_xml(score)
+        self.assertEqual(root.get("version"), "4.0")
+        head, tail = root.findall("part/measure/note")[:2]
+        self.assertEqual([b.text for b in head.findall("beam")], ["begin", "begin"])
+        self.assertEqual(tail.findall("beam"), [])
+
+    def test_beam_group_validation(self):
+        example = (EXAMPLES / "beam-study.scorelanes").read_text()
+        for a, b in [("scorelanes 0.2", "scorelanes 0.1"), ("beam=ce", "beam=cb"),
+                     ("beam=e<", "beam=e<<"), ("beam=bb", "beam=ce")]:
+            with self.subTest(b=b), self.assertRaises(FormatError):
+                read_lanes(example.replace(a, b, 1))
+
     def test_divisions_and_part_ids_normalize(self):
         root = ET.fromstring(XML)
         for n in root.iter("duration"):
@@ -57,7 +76,7 @@ class ScoreLanesTests(unittest.TestCase):
     def test_xml_reports_unrepresentable_input(self):
         for old, new in [("<note>", '<note print-object="no">'),
                          ("<type>quarter</type>", "<type>half</type>"),
-                         ("<stem>up</stem>", '<beam number="1">begin</beam>'),
+                         ("<stem>up</stem>", '<beam number="1" fan="accel">begin</beam>'),
                          ('<rest measure="yes"', '<rest measure="maybe"'),
                          ('<tied type="start"', '<tied type="stop"')]:
             with self.subTest(new=new), self.assertRaisesRegex(FormatError, "P1: m[12]:"):

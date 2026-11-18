@@ -1,0 +1,11 @@
+scorelanes 0.2
+time=4/4
+P1 "Piano" key=0 clefs=G2,F4
+P1 s1 v1 m1: (D5 F5)=1/16{stem=up}{beam=bb} E5=1/16{stem=up}{beam=ce} G5=1/8{stem=up}{beam=e} A5=3/16{stem=up}{beam=b} F5=1/16{stem=up}{beam=e<} E5=1/4{stem=up} D5=1/4{stem=up}
+P1 s1 v2 m1: A4=1/8{stem=down}{beam=b} B4=1/8{stem=down}{beam=e} C5=1/4{stem=down} B4=1/2{stem=down}
+P1 s2 v5 m1: D3=1/2{stem=up} A2=1/2{stem=up}
+P1 m1: bar=single
+P1 s1 v1 m2: E5=1/16{stem=up}{beam=b>} G5=3/16{stem=up}{beam=e} F5=1/8{stem=up}{beam=b} D5=1/8{stem=up}{beam=e} C5=1/2{stem=up}
+P1 s1 v2 m2: G4=1/2{stem=down} A4=1/4{stem=down} G4=1/4{stem=down}
+P1 s2 v5 m2: R
+P1 m2: bar=final
