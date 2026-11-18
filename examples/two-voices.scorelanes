@@ -1,0 +1,10 @@
+scorelanes 0.1
+time=3/4
+P1 "Piano" key=0 clefs=G2,F4
+P1 s1 v1 m1: (D5~ F5)=1/4{stem=up} (~D5 G5)=1/4{stem=up} A5=1/4{stem=up}~
+P1 s1 v2 m1: A4=1/2{stem=down} r=1/4
+P1 s2 v5 m1: R
+P1 s1 v1 m2: ~A5=1/4{stem=up} G5=1/4{stem=up} E5=1/4{stem=up}
+P1 s1 v2 m2: @1/4 B4=1/2{stem=down}
+P1 s2 v5 m2: r=3/4
+P1 m2: bar=final

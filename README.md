@@ -1,0 +1,51 @@
+# ScoreLanes
+
+ScoreLanes writes each voice in a measure as one line of text. It is designed for reading, editing and predicting polyphonic scores with a limited token budget. The aim is to preserve the notation people use in everyday sheet music while making omissions measurable.
+
+**Draft 0.1** implements a small, explicit MusicXML 4.0 subset. Within that subset, conversion preserves written pitches, rhythm, voice and staff assignment, chord membership, ties, stem directions, complete-measure rests and right barlines. The two examples below demonstrate the token savings for these scores. Coverage of a representative music collection is still unmeasured.
+
+![Two bars in 3/4. The upper staff has two voices and tied notes. The lower staff has a complete-measure rest followed by a dotted half rest.](examples/two-voices.png)
+
+```text
+scorelanes 0.1
+time=3/4
+P1 "Piano" key=0 clefs=G2,F4
+P1 s1 v1 m1: (D5~ F5)=1/4{stem=up} (~D5 G5)=1/4{stem=up} A5=1/4{stem=up}~
+P1 s1 v2 m1: A4=1/2{stem=down} r=1/4
+P1 s2 v5 m1: R
+P1 s1 v1 m2: ~A5=1/4{stem=up} G5=1/4{stem=up} E5=1/4{stem=up}
+P1 s1 v2 m2: @1/4 B4=1/2{stem=down}
+P1 s2 v5 m2: r=3/4
+P1 m2: bar=final
+```
+
+In the first two chords, the D stays tied while the other pitch changes. On the lower staff, both rests last three beats. `R` preserves the complete-measure rest in bar 1. The ordinary `r=3/4` preserves the dotted half rest in bar 2. [MusicXML for the same score](examples/two-voices.musicxml)
+
+## Try it
+
+The converter uses Python 3.9 or later and the standard library. Run these commands from the repository root.
+
+```sh
+python3 scorelanes.py from-xml examples/two-voices.musicxml
+python3 scorelanes.py to-xml examples/two-voices.scorelanes > piano.musicxml
+python3 -m unittest discover -s tests -v
+```
+
+The reference importer reports unsupported markup. For example, a beam on a note produces an error with its part and measure so a caller can locate the exception. The specification describes the accepted inputs, the meaning of equality after conversion and the next coverage measurement. [Draft specification](SPEC.md)
+
+## Token counts
+
+Both columns count the **complete score** with the same tokenizer. The MusicXML is the paired reference export with indentation, declaration and comments omitted. It includes explicit staff and voice values. The ScoreLanes input is its canonical multiline spelling. The script checks that the pair decodes to the same score before counting.
+
+| Original example | Tokenizer | ScoreLanes | Compact MusicXML |
+|---|---|---:|---:|
+| Piano, two voices | cl100k_base | 207 | 877 |
+| Piano, two voices | o200k_base | 208 | 885 |
+| Flute and viola | cl100k_base | 198 | 746 |
+| Flute and viola | o200k_base | 199 | 748 |
+
+These are general-purpose text tokenizer counts. The compression ratio depends on the music, MusicXML writer and tokenizer. A model trained on score-specific tokens can be benchmarked separately. Reproduce the table with the optional benchmark dependency using `uv run --python 3.11 --with tiktoken==0.14.0 benchmark.py`.
+
+## Origins
+
+ScoreLanes develops the measure-and-voice organization of lanes-seq into a standalone score format. This repository contains a newly written specification and converter. Both short pieces were composed for the examples. The piano image was engraved from its paired MusicXML with MuseScore 4. The mapping follows the public [MusicXML 4.0 reference](https://www.w3.org/2021/06/musicxml40/).

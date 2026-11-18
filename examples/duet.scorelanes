@@ -1,0 +1,12 @@
+scorelanes 0.1
+time=4/4
+P1 "Flute" key=1 clefs=G2
+P2 "Viola" key=1 clefs=C3
+P1 s1 v1 m1: r=1/4 F#5=1/4{stem=down} D5=1/8{stem=down} B4=3/8{stem=up}
+P1 m1: bar=double
+P2 s1 v1 m1: G3=1/2{stem=up} D4=1/2{stem=down}
+P2 m1: bar=double
+P1 s1 v1 m2: A4=3/4{stem=up} G4=1/4{stem=up}
+P1 m2: bar=final
+P2 s1 v1 m2: R
+P2 m2: bar=final

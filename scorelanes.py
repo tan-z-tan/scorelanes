@@ -1,0 +1,460 @@
+"""ScoreLanes draft 0.1 reference converter. Python 3.9+, standard library only."""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections import defaultdict
+from dataclasses import dataclass, field
+from fractions import Fraction
+from math import lcm
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+
+class FormatError(ValueError):
+    """Invalid score or unsupported notation."""
+
+
+def require(ok, message):
+    if not ok:
+        raise FormatError(message)
+
+
+BASE = {"whole": 1, "half": 2, "quarter": 4, "eighth": 8, "16th": 16,
+        "32nd": 32, "64th": 64, "128th": 128}
+DURATIONS = {Fraction(2 ** (dots + 1) - 1, denominator * 2 ** dots): (name, dots)
+             for name, denominator in BASE.items() for dots in range(3)}
+BAR = {"double": "light-light", "final": "light-heavy", "single": "regular"}
+PITCH = re.compile(r"(~?)([A-G])(bb|##|b|#)?([0-9])(~?)")
+EVENT = re.compile(r"(\([^()]+\)|~?[A-G][b#]{0,2}[0-9]|r)=(\d+/\d+)(?:\{stem=(up|down|none)\})?(~?)")
+LANE = re.compile(r"(P[1-9]\d*) s([1-9]\d*) v([1-9]\d*) m([1-9]\d*): (.+)")
+PART = re.compile(r'(P[1-9]\d*) ("(?:[^"\\]|\\.)*") key=(-?\d+) clefs=([GFC][1-5](?:,[GFC][1-5])*)')
+
+
+@dataclass(frozen=True)
+class Event:
+    onset: Fraction
+    duration: Fraction
+    pitches: tuple[str, ...] = ()  # engraved order, with optional incoming/outgoing ties
+    stem: str = ""
+    full_rest: bool = False
+
+
+@dataclass
+class Part:
+    name: str
+    key: int
+    clefs: tuple[str, ...]
+    lanes: dict = field(default_factory=dict)  # (measure, staff, voice) -> list[Event]
+    bars: dict = field(default_factory=dict)   # measure -> right bar style
+
+    def lanes_by_measure(self):
+        grouped = defaultdict(list)
+        for (measure, staff, voice), events in sorted(self.lanes.items()):
+            grouped[measure].append((staff, voice, events))
+        return grouped
+
+
+@dataclass
+class Score:
+    time: str
+    parts: dict[str, Part]
+
+    @property
+    def length(self):
+        require(re.fullmatch(r"[1-9]\d*/(?:1|2|4|8|16|32|64|128)", self.time), "unsupported meter")
+        return Fraction(self.time)
+
+    def validate(self):
+        require(self.parts, "missing parts")
+        count = None
+        for index, (pid, part) in enumerate(self.parts.items(), 1):
+            require(pid == f"P{index}", "part declarations must be numbered from P1 in order")
+            require(part.name and all(32 <= ord(c) <= 0xD7FF or
+                                      0xE000 <= ord(c) <= 0xFFFD or 0x10000 <= ord(c) <= 0x10FFFF
+                                      for c in part.name), f"{pid}: invalid part name")
+            require(-7 <= part.key <= 7 and part.clefs, f"{pid}: invalid key or staff count")
+            measures = sorted({m for m, _, _ in part.lanes})
+            require(measures and all(m == i for i, m in enumerate(measures, 1)), f"{pid}: missing measure")
+            require(count in (None, len(measures)), "parts have different measure counts")
+            count = len(measures)
+            require(set(part.bars) <= set(measures), f"{pid}: barline outside score")
+            for (m, staff, voice), events in part.lanes.items():
+                label = f"{pid} s{staff} v{voice} m{m}"
+                require(1 <= staff <= len(part.clefs) and voice > 0, f"{label}: invalid lane")
+                end = 0
+                for event in events:
+                    require(event.onset >= end and event.duration > 0, f"{label}: overlapping or empty event")
+                    end = event.onset + event.duration
+                    require(end <= self.length, f"{label}: event beyond bar")
+                    if event.full_rest:
+                        require(event.duration == self.length and not event.pitches, f"{label}: invalid measure rest")
+                    else:
+                        require(event.duration in DURATIONS, f"{label}: unsupported written duration")
+                    require(not event.stem or event.pitches, f"{label}: stem on rest")
+        return count
+
+
+def ratio(value):
+    return f"{value.numerator}/{value.denominator}"
+
+
+def read_lanes(source):
+    lines = [line.strip() for line in source.splitlines() if line.strip()]
+    require(len(lines) >= 3 and lines[0] == "scorelanes 0.1" and lines[1].startswith("time="),
+            "expected scorelanes 0.1 and time header")
+    score = Score(lines[1][5:], {})
+    for index, line in enumerate(lines[2:], 3):
+        try:
+            if match := PART.fullmatch(line):
+                pid, name, key, clefs = match.groups()
+                require(pid not in score.parts, "duplicate part")
+                score.parts[pid] = Part(json.loads(name), int(key), tuple(clefs.split(",")))
+                continue
+            if match := re.fullmatch(r"(P[1-9]\d*) m([1-9]\d*): bar=(double|final|single)", line):
+                pid, m, style = match.groups()
+                require(pid in score.parts and int(m) not in score.parts[pid].bars, "unknown part or duplicate barline")
+                score.parts[pid].bars[int(m)] = style
+                continue
+            match = LANE.fullmatch(line)
+            require(match, "expected part, lane or barline")
+            pid, staff, voice, m, body = match.groups()
+            key = (int(m), int(staff), int(voice))
+            require(pid in score.parts and key not in score.parts[pid].lanes, "unknown part or duplicate lane")
+            events = []
+            cursor = Fraction(0)
+            pos = 0
+            while pos < len(body):
+                if match := re.compile(r"@(\d+/\d+) +").match(body, pos):
+                    onset = Fraction(match[1])
+                    require(onset >= cursor, "offset moves backwards")
+                    pos = match.end()
+                else:
+                    onset = cursor
+                if body[pos:pos + 1] == "R":
+                    event = Event(onset, score.length, full_rest=True)
+                    pos += 1
+                else:
+                    match = EVENT.match(body, pos)
+                    require(match, f"invalid event near {body[pos:]!r}")
+                    head, dur, stem, tie = match.groups()
+                    if head.startswith("("):
+                        pitches = head[1:-1].split()
+                        require(len(pitches) >= 2 and not tie, "write chord ties on individual pitches")
+                    elif head == "r":
+                        require(not tie, "tie on rest")
+                        pitches = []
+                    else:
+                        pitches = [head + tie]
+                    require(all(PITCH.fullmatch(p) for p in pitches), "unsupported pitch")
+                    event = Event(onset, Fraction(dur), tuple(pitches), stem or "")
+                    pos = match.end()
+                events.append(event)
+                cursor = onset + event.duration
+                require(pos == len(body) or body[pos] == " ", "missing event separator")
+                while pos < len(body) and body[pos] == " ":
+                    pos += 1
+            score.parts[pid].lanes[key] = events
+        except (ValueError, ZeroDivisionError) as exc:
+            raise FormatError(f"line {index}: {exc}") from exc
+    score.validate()
+    return score
+
+
+def write_lanes(score):
+    count = score.validate()
+    lines = ["scorelanes 0.1", f"time={score.time}"]
+    for pid, p in score.parts.items():
+        lines.append(f"{pid} {json.dumps(p.name, ensure_ascii=False)} key={p.key} clefs={','.join(p.clefs)}")
+    grouped = {pid: p.lanes_by_measure() for pid, p in score.parts.items()}
+    for m in range(1, count + 1):
+        for pid, p in score.parts.items():
+            for staff, voice, events in grouped[pid][m]:
+                tokens = []
+                cursor = 0
+                for e in events:
+                    if e.onset != cursor:
+                        tokens.append("@" + ratio(e.onset))
+                    if e.full_rest:
+                        tokens.append("R")
+                    else:
+                        tail = ""
+                        if len(e.pitches) == 1:
+                            head = e.pitches[0]
+                            if head.endswith("~"):
+                                head, tail = head[:-1], "~"
+                        else:
+                            head = "(" + " ".join(e.pitches) + ")" if e.pitches else "r"
+                        stem = "{stem=" + e.stem + "}" if e.stem else ""
+                        tokens.append(f"{head}={ratio(e.duration)}{stem}{tail}")
+                    cursor = e.onset + e.duration
+                lines.append(f"{pid} s{staff} v{voice} m{m}: {' '.join(tokens)}")
+            if m in p.bars:
+                lines.append(f"{pid} m{m}: bar={p.bars[m]}")
+    return "\n".join(lines) + "\n"
+
+
+def add(parent, tag, value=None, **attrs):
+    child = ET.SubElement(parent, tag, attrs)
+    if value is not None:
+        child.text = str(value)
+    return child
+
+
+def write_xml(score):
+    count = score.validate()
+    root = ET.Element("score-partwise", version="4.0")
+    listing = add(root, "part-list")
+    for pid, p in score.parts.items():
+        add(add(listing, "score-part", id=pid), "part-name", p.name)
+    for pid, p in score.parts.items():
+        part = add(root, "part", id=pid)
+        divisions = 1
+        for events in p.lanes.values():
+            for e in events:
+                divisions = lcm(divisions, (4 * e.onset).denominator, (4 * e.duration).denominator)
+        grouped = p.lanes_by_measure()
+        for m in range(1, count + 1):
+            measure = add(part, "measure", number=str(m))
+            if m == 1:
+                attr = add(measure, "attributes")
+                add(attr, "divisions", divisions)
+                add(add(attr, "key"), "fifths", p.key)
+                time = add(attr, "time")
+                beats, denom = score.time.split("/")
+                add(time, "beats", beats)
+                add(time, "beat-type", denom)
+                add(attr, "staves", len(p.clefs))
+                for staff, clef in enumerate(p.clefs, 1):
+                    node = add(attr, "clef", number=str(staff))
+                    add(node, "sign", clef[0])
+                    add(node, "line", clef[1])
+            cursor = 0
+            for staff, voice, events in grouped[m]:
+                for e in events:
+                    diff = e.onset - cursor
+                    if diff:
+                        add(add(measure, "forward" if diff > 0 else "backup"), "duration", int(abs(diff) * 4 * divisions))
+                    for i, spelling in enumerate(e.pitches or ("",)):
+                        note = add(measure, "note")
+                        ties = []
+                        if spelling:
+                            incoming, step, alter, octave, outgoing = PITCH.fullmatch(spelling).groups()
+                            if i:
+                                add(note, "chord")
+                            pitch = add(note, "pitch")
+                            add(pitch, "step", step)
+                            if alter:
+                                add(pitch, "alter", len(alter) * (1 if alter[0] == "#" else -1))
+                            add(pitch, "octave", octave)
+                            ties = (["stop"] if incoming else []) + (["start"] if outgoing else [])
+                        else:
+                            add(note, "rest", **({"measure": "yes"} if e.full_rest else {}))
+                        add(note, "duration", int(e.duration * 4 * divisions))
+                        for kind in ties:
+                            add(note, "tie", type=kind)
+                        add(note, "voice", voice)
+                        if not e.full_rest:
+                            name, dots = DURATIONS[e.duration]
+                            add(note, "type", name)
+                            for _ in range(dots):
+                                add(note, "dot")
+                        if e.stem:
+                            add(note, "stem", e.stem)
+                        add(note, "staff", staff)
+                        if ties:
+                            marks = add(note, "notations")
+                            for kind in ties:
+                                add(marks, "tied", type=kind)
+                    cursor = e.onset + e.duration
+            if m in p.bars:
+                add(add(measure, "barline", location="right"), "bar-style", BAR[p.bars[m]])
+    return root
+
+
+# Allowed children and attributes. A trailing '*' means a child may repeat.
+# Everything else is reported, including layout attributes the draft cannot retain.
+XML_SHAPES = {
+    "score-partwise": ("part-list part*", "version"),
+    "part-list": ("score-part*", ""), "score-part": ("part-name", "id"),
+    "part": ("measure*", "id"), "measure": ("attributes note* backup* forward* barline", "number"),
+    "attributes": ("divisions key time staves clef*", ""), "key": ("fifths", ""),
+    "time": ("beats beat-type", ""), "clef": ("sign line", "number"),
+    "note": ("chord pitch rest duration tie* voice type dot* stem staff notations", ""),
+    "pitch": ("step alter octave", ""), "rest": ("", "measure"), "tie": ("", "type"),
+    "notations": ("tied*", ""), "tied": ("", "type"),
+    "forward": ("duration", ""), "backup": ("duration", ""),
+    "barline": ("bar-style", "location"),
+}
+TEXT_TAGS = set("part-name divisions fifths beats beat-type staves sign line step alter octave duration voice type stem staff bar-style".split())
+
+
+def check_shape(node):
+    if node.tag in TEXT_TAGS:
+        require(not node.attrib and not len(node), f"unsupported markup on <{node.tag}>")
+        return
+    allowed, attrs = XML_SHAPES.get(node.tag, ("", ""))
+    require(set(node.attrib) <= set(attrs.split()), f"unsupported attribute on <{node.tag}>")
+    require(not (node.text or "").strip(), f"unexpected text in <{node.tag}>")
+    fields = allowed.split()
+    seen = set()
+    for child in node:
+        require(child.tag + "*" in fields or (child.tag in fields and child.tag not in seen),
+                f"unsupported or duplicate <{child.tag}> in <{node.tag}>")
+        require(not (child.tail or "").strip(), f"unexpected text after <{child.tag}>")
+        seen.add(child.tag)
+        check_shape(child)
+
+
+def required(node, tag):
+    text = node.findtext(tag)
+    require(text is not None and text != "", f"missing <{tag}> in <{node.tag}>")
+    return text
+
+
+def tie_types(nodes):
+    kinds = [n.get("type") for n in nodes]
+    require(len(set(kinds)) == len(kinds) and set(kinds) <= {"stop", "start"}, "unsupported tie")
+    return set(kinds)
+
+
+def xml_event(note, onset, duration):
+    pitch = note.find("pitch")
+    rest = note.find("rest")
+    require((pitch is None) != (rest is None), "expected one pitch or rest")
+    require(rest is None or rest.get("measure", "no") in ("no", "yes"), "invalid measure rest")
+    full_rest = rest is not None and rest.get("measure") == "yes"
+    stem = note.findtext("stem", "")
+    require(stem in ("", "up", "down", "none"), "unsupported stem")
+    written = note.findtext("type")
+    dots = len(note.findall("dot"))
+    if full_rest:
+        require(written in (None, "whole") and dots == 0, "unsupported displayed measure rest")
+    else:
+        require(DURATIONS.get(duration) == (written, dots), "written type/dots and duration must agree")
+    ties = tie_types(note.findall("tie"))
+    require(ties == tie_types(note.findall("notations/tied")), "sound and notation ties must agree")
+    if rest is not None:
+        require(not ties and note.find("chord") is None, "tied rest or rest in chord")
+        return Event(onset, duration, stem=stem, full_rest=full_rest)
+    alter = int(pitch.findtext("alter", "0"))
+    require(-2 <= alter <= 2, "unsupported alteration")
+    accidental = "#" * alter if alter > 0 else "b" * -alter
+    spelling = ("~" if "stop" in ties else "") + required(pitch, "step") + accidental + required(pitch, "octave")
+    spelling += "~" if "start" in ties else ""
+    require(PITCH.fullmatch(spelling), "unsupported pitch")
+    return Event(onset, duration, (spelling,), stem)
+
+
+def read_part(measures, name, score):
+    require(measures, "part has no measures")
+    first = measures[0].find("attributes")
+    require(first is not None and measures[0][0] is first, "expected initial attributes")
+    divisions = int(required(first, "divisions"))
+    require(divisions > 0, "divisions must be positive")
+    key = int(required(first, "key/fifths"))
+    meter = required(first, "time/beats") + "/" + required(first, "time/beat-type")
+    require(not score.time or score.time == meter, "parts have different meters")
+    score.time = meter
+    clefs = {}
+    for clef in first.findall("clef"):
+        staff = int(clef.get("number", "1"))
+        value = required(clef, "sign") + required(clef, "line")
+        require(staff not in clefs and re.fullmatch("[GFC][1-5]", value), "unsupported or duplicate clef")
+        clefs[staff] = value
+    nstaves = int(first.findtext("staves", "1"))
+    require(clefs and len(clefs) == nstaves and sorted(clefs) == list(range(1, nstaves + 1)), "missing clef")
+    part = Part(name, key, tuple(clefs[i] for i in sorted(clefs)))
+    for m, measure in enumerate(measures, 1):
+        try:
+            check_shape(measure)
+            require(measure.get("number") == str(m), "expected sequential measure number from 1")
+            cursor = Fraction(0)
+            previous_lane = None
+            for node in measure:
+                if node.tag != "note":
+                    previous_lane = None
+                if node.tag == "attributes":
+                    require(node is first, "attribute change outside draft")
+                elif node.tag == "barline":
+                    require(node.get("location", "right") == "right", "only right barlines supported")
+                    style = required(node, "bar-style")
+                    require(style in BAR.values(), f"unsupported bar style {style}")
+                    part.bars[m] = next(k for k, v in BAR.items() if v == style)
+                elif node.tag in ("forward", "backup"):
+                    delta = Fraction(int(required(node, "duration")), 4 * divisions)
+                    require(delta > 0, "nonpositive cursor movement")
+                    cursor += delta if node.tag == "forward" else -delta
+                    require(0 <= cursor <= score.length, "cursor outside measure")
+                else:
+                    staff = int(node.findtext("staff", "1"))
+                    voice = int(node.findtext("voice", "1"))
+                    lane = (m, staff, voice)
+                    events = part.lanes.setdefault(lane, [])
+                    duration = Fraction(int(required(node, "duration")), 4 * divisions)
+                    if node.find("chord") is None:
+                        events.append(xml_event(node, cursor, duration))
+                        cursor += duration
+                    else:
+                        require(previous_lane == lane and events[-1].pitches, "chord lacks adjacent same-lane note")
+                        root = events[-1]
+                        extra = xml_event(node, root.onset, duration)
+                        require(root.duration == duration and root.stem == extra.stem, "mixed duration or stem within chord")
+                        events[-1] = Event(root.onset, duration, root.pitches + extra.pitches, root.stem)
+                    previous_lane = lane
+        except (ValueError, ZeroDivisionError) as exc:
+            raise FormatError(f"m{m}: {exc}") from exc
+    for events in part.lanes.values():
+        events.sort(key=lambda e: e.onset)
+    return part
+
+
+def read_xml(source):
+    root = ET.fromstring(source)
+    require(root.tag == "score-partwise" and root.get("version") == "4.0", "expected MusicXML 4.0 score-partwise")
+    # Check the envelope first. Each measure is checked with part/measure diagnostics below.
+    for part_node in root.findall("part"):
+        require(set(part_node.attrib) == {"id"} and all(m.tag == "measure" for m in part_node),
+                "unsupported part structure")
+    require(set(root.attrib) == {"version"} and [c.tag for c in root] == ["part-list"] + ["part"] * len(root.findall("part")),
+            "unsupported score header or part order")
+    listing = root.find("part-list")
+    check_shape(listing)
+    declarations = listing.findall("score-part")
+    bodies = root.findall("part")
+    ids = [p.get("id") for p in declarations]
+    require(all(ids) and len(set(ids)) == len(ids) and ids == [p.get("id") for p in bodies], "part IDs/order do not match")
+    score = Score("", {})
+    for i, (declaration, body) in enumerate(zip(declarations, bodies), 1):
+        try:
+            score.parts[f"P{i}"] = read_part(body.findall("measure"), required(declaration, "part-name"), score)
+        except (ValueError, ZeroDivisionError) as exc:
+            raise FormatError(f"{ids[i - 1]}: {exc}") from exc
+    score.validate()
+    return score
+
+
+def xml_text(root):
+    ET.indent(root, space="  ")
+    return ET.tostring(root, encoding="unicode") + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=("to-xml", "from-xml"))
+    parser.add_argument("input", type=Path)
+    args = parser.parse_args()
+    try:
+        if args.operation == "to-xml":
+            output = xml_text(write_xml(read_lanes(args.input.read_text(encoding="utf-8"))))
+        else:
+            output = write_lanes(read_xml(args.input.read_bytes()))
+        sys.stdout.buffer.write(output.encode("utf-8"))
+    except (ValueError, OSError, ET.ParseError) as exc:
+        parser.exit(1, f"{args.input}: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()
