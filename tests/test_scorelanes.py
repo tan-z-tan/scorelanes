@@ -82,6 +82,24 @@ class ScoreLanesTests(unittest.TestCase):
             with self.subTest(new=new), self.assertRaisesRegex(FormatError, "P1: m[12]:"):
                 read_xml(XML.replace(old, new, 1))
 
+    def test_transposition_and_octave_clef_are_independent(self):
+        base = PIANO.replace("0.1", "0.3").replace("G2,F4", "G2-1,F4+1 transpose=_,-2,-1")
+        score = read_lanes(base)
+        part = score.parts["P1"]
+        self.assertEqual(part.transpose.semitones, -14)
+        root = write_xml(score)
+        self.assertEqual([n.text for n in root.findall(".//clef-octave-change")], ["-1", "1"])
+        self.assertIsNone(root.find(".//diatonic"))
+        self.assertEqual(write_lanes(read_xml(ET.tostring(root))), base)
+        for old, new in [("0.3", "0.2"), ("G2-1", "G2-2"), ("F4+1", "C4+1")]:
+            with self.subTest(new=new), self.assertRaises(FormatError):
+                read_lanes(base.replace(old, new))
+        xml = ET.tostring(root, encoding="unicode")
+        for old, new in [("<transpose>", '<transpose number="2">'), ("</transpose>", "<double/></transpose>"),
+                         ("<chromatic>-2", "<chromatic>1.5")]:
+            with self.subTest(new=new), self.assertRaises(FormatError):
+                read_xml(xml.replace(old, new))
+
     def test_invalid_lane_has_no_partial_result(self):
         for old, new in [("@1/4", "@1/0"), ("A4=1/2", "A4=1/1"),
                          ("s2 v5 m1: R", "s2 v5 m1: r=1/4 R"),

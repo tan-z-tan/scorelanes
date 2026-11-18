@@ -2,7 +2,7 @@
 
 ScoreLanes writes each voice in a measure as one line of text. It is designed for reading, editing and predicting polyphonic scores with a limited token budget. The aim is to preserve the notation people use in everyday sheet music while making omissions measurable.
 
-**Draft 0.2** reads a defined subset of MusicXML 3.1 and 4.0 and exports MusicXML 4.0. Within that subset, conversion preserves written pitches, rhythm, voice and staff assignment, chord membership, ties, stem directions, beam levels and hooks, complete-measure rests and right barlines. The examples below demonstrate the token savings for these scores. Coverage of a representative music collection is still unmeasured.
+**Draft 0.3** reads a defined subset of MusicXML 3.1 and 4.0 and exports MusicXML 4.0. Within that subset, conversion preserves written pitches, rhythm, voice and staff assignment, chord membership, octave-marked clefs, part transposition, ties, stem directions, beam levels and hooks, complete-measure rests and right barlines. The examples below demonstrate the token savings for these scores. Coverage of a representative music collection is still unmeasured.
 
 ![Two bars in 3/4. The upper staff has two voices and tied notes. The lower staff has a complete-measure rest followed by a dotted half rest.](examples/two-voices.png)
 
@@ -26,6 +26,10 @@ In the first two chords, the D stays tied while the other pitch changes. On the 
 ![Two bars of piano music with upward and downward stems and short secondary beam hooks](examples/beam-study.png)
 
 The upper voice starts with two sixteenths and an eighth. Their marks are `bb`, `ce`, `e`: both beams begin on the chord, the second beam ends on the next note, and the primary beam ends on the eighth. A short left-pointing hook in the first bar is `e<`; its right-pointing counterpart in the second bar is `b>`. [Read the complete score](examples/beam-study.scorelanes)
+
+### Octave clefs and transposing instruments
+
+In the tenor and clarinet example, the tenor uses `clefs=G2-1` for the treble clef with an 8 below it. The clarinet uses `transpose=-1,-2` to sound a written D4 as C4. Both parts sound C4 on the first beat. [ScoreLanes example](examples/tenor-and-clarinet.scorelanes) · [Equivalent MusicXML](examples/tenor-and-clarinet.musicxml)
 
 ## Try it
 

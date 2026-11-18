@@ -31,7 +31,24 @@ BAR = {"double": "light-light", "final": "light-heavy", "single": "regular"}
 PITCH = re.compile(r"(~?)([A-G])(bb|##|b|#)?([0-9])(~?)")
 EVENT = re.compile(r"(\([^()]+\)|~?[A-G][b#]{0,2}[0-9]|r)=(\d+/\d+)(?:\{stem=(up|down|none)\})?(?:\{beam=([bce<>]+)\})?(~?)")
 LANE = re.compile(r"(P[1-9]\d*) s([1-9]\d*) v([1-9]\d*) m([1-9]\d*): (.+)")
-PART = re.compile(r'(P[1-9]\d*) ("(?:[^"\\]|\\.)*") key=(-?\d+) clefs=([GFC][1-5](?:,[GFC][1-5])*)')
+CLEF = r"(?:[GF][1-5](?:[+-]1)?|C[1-5])"
+PART = re.compile(rf'(P[1-9]\d*) ("(?:[^"\\]|\\.)*") key=(-?\d+) clefs=({CLEF}(?:,{CLEF})*)'
+                  r'(?: transpose=(_|-?\d+),(-?\d+)(?:,(-?\d+))?)?')
+
+
+@dataclass(frozen=True)
+class Transpose:
+    diatonic: int | None
+    chromatic: int
+    octaves: int = 0
+
+    @property
+    def semitones(self):
+        return self.chromatic + 12 * self.octaves
+
+    def text(self):
+        steps = "_" if self.diatonic is None else str(self.diatonic)
+        return f"{steps},{self.chromatic}" + (f",{self.octaves}" if self.octaves else "")
 
 
 @dataclass(frozen=True)
@@ -51,6 +68,8 @@ class Part:
     clefs: tuple[str, ...]
     lanes: dict = field(default_factory=dict)  # (measure, staff, voice) -> list[Event]
     bars: dict = field(default_factory=dict)   # measure -> right bar style
+
+    transpose: Transpose | None = None
 
     def lanes_by_measure(self):
         grouped = defaultdict(list)
@@ -78,6 +97,7 @@ class Score:
                                       0xE000 <= ord(c) <= 0xFFFD or 0x10000 <= ord(c) <= 0x10FFFF
                                       for c in part.name), f"{pid}: invalid part name")
             require(-7 <= part.key <= 7 and part.clefs, f"{pid}: invalid key or staff count")
+            require(all(re.fullmatch(CLEF, c) for c in part.clefs), f"{pid}: unsupported clef")
             measures = sorted({m for m, _, _ in part.lanes})
             require(measures and all(m == i for i, m in enumerate(measures, 1)), f"{pid}: missing measure")
             require(count in (None, len(measures)), "parts have different measure counts")
@@ -116,15 +136,20 @@ def ratio(value):
 
 def read_lanes(source):
     lines = [line.strip() for line in source.splitlines() if line.strip()]
-    require(len(lines) >= 3 and lines[0] in ("scorelanes 0.1", "scorelanes 0.2") and lines[1].startswith("time="),
+    require(len(lines) >= 3 and lines[0] in ("scorelanes 0.1", "scorelanes 0.2", "scorelanes 0.3") and lines[1].startswith("time="),
             "expected ScoreLanes version and time header")
     score = Score(lines[1][5:], {})
     for index, line in enumerate(lines[2:], 3):
         try:
             if match := PART.fullmatch(line):
-                pid, name, key, clefs = match.groups()
+                pid, name, key, clefs, steps, chromatic, octaves = match.groups()
+                values = tuple(clefs.split(","))
+                require(lines[0] == "scorelanes 0.3" or (chromatic is None and all(len(c) == 2 for c in values)),
+                        "octave clefs and transposition require ScoreLanes 0.3")
+                transpose = None if chromatic is None else Transpose(
+                    None if steps == "_" else int(steps), int(chromatic), int(octaves or 0))
                 require(pid not in score.parts, "duplicate part")
-                score.parts[pid] = Part(json.loads(name), int(key), tuple(clefs.split(",")))
+                score.parts[pid] = Part(json.loads(name), int(key), values, transpose=transpose)
                 continue
             if match := re.fullmatch(r"(P[1-9]\d*) m([1-9]\d*): bar=(double|final|single)", line):
                 pid, m, style = match.groups()
@@ -153,7 +178,7 @@ def read_lanes(source):
                     match = EVENT.match(body, pos)
                     require(match, f"invalid event near {body[pos:]!r}")
                     head, dur, stem, beams, tie = match.groups()
-                    require(not beams or lines[0] == "scorelanes 0.2", "beams require ScoreLanes 0.2")
+                    require(not beams or lines[0] != "scorelanes 0.1", "beams require ScoreLanes 0.2")
                     if head.startswith("("):
                         pitches = head[1:-1].split()
                         require(len(pitches) >= 2 and not tie, "write chord ties on individual pitches")
@@ -180,9 +205,12 @@ def read_lanes(source):
 def write_lanes(score):
     count = score.validate()
     beamed = any(e.beams for p in score.parts.values() for lane in p.lanes.values() for e in lane)
-    lines = ["scorelanes 0.2" if beamed else "scorelanes 0.1", f"time={score.time}"]
+    extended = any(p.transpose is not None or any(len(c) > 2 for c in p.clefs) for p in score.parts.values())
+    version = "0.3" if extended else "0.2" if beamed else "0.1"
+    lines = [f"scorelanes {version}", f"time={score.time}"]
     for pid, p in score.parts.items():
-        lines.append(f"{pid} {json.dumps(p.name, ensure_ascii=False)} key={p.key} clefs={','.join(p.clefs)}")
+        interval = f" transpose={p.transpose.text()}" if p.transpose is not None else ""
+        lines.append(f"{pid} {json.dumps(p.name, ensure_ascii=False)} key={p.key} clefs={','.join(p.clefs)}{interval}")
     grouped = {pid: p.lanes_by_measure() for pid, p in score.parts.items()}
     for m in range(1, count + 1):
         for pid, p in score.parts.items():
@@ -247,6 +275,15 @@ def write_xml(score):
                     node = add(attr, "clef", number=str(staff))
                     add(node, "sign", clef[0])
                     add(node, "line", clef[1])
+                    if len(clef) > 2:
+                        add(node, "clef-octave-change", int(clef[2:]))
+                if p.transpose is not None:
+                    interval = add(attr, "transpose")
+                    if p.transpose.diatonic is not None:
+                        add(interval, "diatonic", p.transpose.diatonic)
+                    add(interval, "chromatic", p.transpose.chromatic)
+                    if p.transpose.octaves:
+                        add(interval, "octave-change", p.transpose.octaves)
             cursor = 0
             for staff, voice, events in grouped[m]:
                 for e in events:
@@ -299,15 +336,16 @@ XML_SHAPES = {
     "score-partwise": ("part-list part*", "version"),
     "part-list": ("score-part*", ""), "score-part": ("part-name", "id"),
     "part": ("measure*", "id"), "measure": ("attributes note* backup* forward* barline", "number"),
-    "attributes": ("divisions key time staves clef*", ""), "key": ("fifths", ""),
-    "time": ("beats beat-type", ""), "clef": ("sign line", "number"),
+    "attributes": ("divisions key time staves clef* transpose", ""), "key": ("fifths", ""),
+    "time": ("beats beat-type", ""), "clef": ("sign line clef-octave-change", "number"),
+    "transpose": ("diatonic chromatic octave-change", ""),
     "note": ("chord pitch rest duration tie* voice type dot* stem staff beam* notations", ""),
     "pitch": ("step alter octave", ""), "rest": ("", "measure"), "tie": ("", "type"),
     "notations": ("tied*", ""), "tied": ("", "type"),
     "forward": ("duration", ""), "backup": ("duration", ""),
     "barline": ("bar-style", "location"),
 }
-TEXT_TAGS = set("part-name divisions fifths beats beat-type staves sign line step alter octave duration voice type stem staff bar-style".split())
+TEXT_TAGS = set("part-name divisions fifths beats beat-type staves sign line step alter octave duration voice type stem staff bar-style diatonic chromatic octave-change clef-octave-change".split())
 
 
 def check_shape(node):
@@ -393,11 +431,21 @@ def read_part(measures, name, score):
     for clef in first.findall("clef"):
         staff = int(clef.get("number", "1"))
         value = required(clef, "sign") + required(clef, "line")
-        require(staff not in clefs and re.fullmatch("[GFC][1-5]", value), "unsupported or duplicate clef")
+        shift = int(clef.findtext("clef-octave-change", "0"))
+        if shift:
+            value += f"{shift:+d}"
+        require(staff not in clefs and re.fullmatch(CLEF, value), "unsupported or duplicate clef")
         clefs[staff] = value
     nstaves = int(first.findtext("staves", "1"))
     require(clefs and len(clefs) == nstaves and sorted(clefs) == list(range(1, nstaves + 1)), "missing clef")
     part = Part(name, key, tuple(clefs[i] for i in sorted(clefs)))
+    interval = first.find("transpose")
+    if interval is not None:
+        steps = interval.findtext("diatonic")
+        chromatic = Fraction(required(interval, "chromatic"))
+        require(chromatic.denominator == 1, "fractional transposition outside profile")
+        part.transpose = Transpose(None if steps is None else int(steps), int(chromatic),
+                                   int(interval.findtext("octave-change", "0")))
     for m, measure in enumerate(measures, 1):
         try:
             check_shape(measure)

@@ -1,0 +1,6 @@
+scorelanes 0.3
+time=2/4
+P1 "Tenor" key=0 clefs=G2-1
+P2 "Clarinet in Bb" key=2 clefs=G2 transpose=-1,-2
+P1 s1 v1 m1: C4=1/4 D4=1/4
+P2 s1 v1 m1: D4=1/4 E4=1/4

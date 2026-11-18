@@ -1,10 +1,14 @@
-# ScoreLanes draft 0.2
+# ScoreLanes draft 0.3
 
 A document describes one score or contiguous excerpt. Each event has a written pitch or rest, a rational duration in whole notes, a starting time within its measure, and a part, staff and voice. A reader can reconstruct the excerpt with only the document. A missing lane contributes no events. Blank space in a voice and a printed rest have distinct representations.
 
 ## Headers and lanes
 
-The first two nonblank lines are the version (`scorelanes 0.1` or `scorelanes 0.2`) and `time=<beats>/<beat-type>`. The meter applies throughout. Each part declaration gives its name as a JSON string, its key signature as a count of fifths from −7 to 7, and one clef per staff in staff order. For example, `P1 "Piano" key=-2 clefs=G2,F4` declares two flats and a grand staff. The key stores no assertion about major or minor mode. Clefs use G, F or C and a line number from 1 to 5.
+The first two nonblank lines are the version (`scorelanes 0.1`, `scorelanes 0.2` or `scorelanes 0.3`) and `time=<beats>/<beat-type>`. The meter applies throughout. Each part declaration gives its name as a JSON string, its key signature as a count of fifths from −7 to 7, and one clef per staff in staff order. For example, `P1 "Piano" key=-2 clefs=G2,F4` declares two flats and a grand staff. The key stores no assertion about major or minor mode. Clefs use G, F or C and a line number from 1 to 5.
+
+Draft 0.3 adds a signed octave suffix on G and F clefs. For example, `G2-1` puts an 8 below the treble clef and `F4+1` puts an 8 above the bass clef. This changes how MusicXML pitches map to staff positions. Each pitch token retains the source MusicXML pitch. [MusicXML clef octave change](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/clef-octave-change/)
+
+An optional part-wide `transpose=diatonic,chromatic[,octaves]` header preserves the interval from written MusicXML pitch to sounding pitch. Use signed integers and `_` for an unspecified diatonic interval. For example, `transpose=-1,-2` lowers the pitch by a diatonic step and two semitones. `transpose=_,-2,-1` lowers it by fourteen semitones. Compute the sounding pitch by adding the chromatic interval plus twelve times the octave interval to the MusicXML pitch. The clef has already determined where that pitch is engraved. Missing octave displacement defaults to zero. An absent transpose declaration is distinct from an explicit zero interval. The profile supports one constant interval for the whole part in an excerpt. Scope changes start another excerpt. [MusicXML transpose](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/transpose/)
 
 Part declarations are numbered from P1 in score order. A lane line has the header `P1 s1 v2 m3:` followed by events separated by spaces. Staff, voice and measure indices start at one. Each part must include at least one lane in every measure, with the same measure count across parts. A (part, staff, voice, measure) row occurs once. Canonical output puts declarations first, then orders rows by measure, part, staff and voice, with each part's barline after its lanes. Part, staff and voice assignments remain stable across measures.
 
@@ -29,7 +33,7 @@ The reference importer accepts the supported subset of uncompressed `score-partw
 
 Round-trip equality means agreement on the declared musical fields, including unspecified versus explicit stem and barline values. Part IDs are renumbered in declaration order, divisions can change, and a writer can use a different sequence of cursor movements. Missing staff and voice numbers on imported notes default to one in this profile. Measure numbers run from one for each excerpt.
 
-The importer covers a deliberately small exchange profile, including the checked-in MusicXML examples. Richer documents can contain metadata, page layout, printed accidentals, feathered beams, tuplets, lyrics, dynamics, instrument transposition, repeats and mid-score attribute changes. Import currently reports those elements or attributes as unsupported. Import is all-or-error. The draft syntax shares core lane and pitch conventions with lanes-seq, with its own versioned document header and extensions.
+The importer covers a deliberately small exchange profile, including the checked-in MusicXML examples. Richer documents can contain metadata, page layout, printed accidentals, feathered beams, tuplets, lyrics, dynamics, staff-specific transposition, instrument doubling, repeats and mid-score attribute changes. Import currently reports those elements or attributes as unsupported. Import is all-or-error. The draft syntax shares core lane and pitch conventions with lanes-seq, with its own versioned document header and extensions.
 
 ## Expanding the profile
 
