@@ -45,7 +45,7 @@ In the tenor and clarinet example, the tenor uses `clefs=G2-1` for the treble cl
 
 ### Image training labels
 
-For an image transcription with instrument names hidden, `scorelanes_image.write_target(score)` generates one target spelling. A note at the ordinary treble C5 position is always written C5, even under an octave-marked treble clef. The clef carries the octave sign once. Instrument context can be attached when converting back to MusicXML. [Image transcription rules](SPEC.md#canonical-image-transcription)
+For an image transcription with instrument names hidden, `scorelanes_image.write_target(score)` generates one target spelling. A note at the ordinary treble C5 position is always written C5, even under an octave-marked treble clef. The clef carries the octave sign once. Instrument context can be attached when converting back to MusicXML. [Image transcription rules](SPEC.md#image-training-targets)
 
 ## Try it
 
@@ -77,3 +77,7 @@ These are general-purpose text tokenizer counts. The compression ratio depends o
 ## Origins
 
 ScoreLanes develops the measure-and-voice organization of lanes-seq into a standalone score format. This repository contains a newly written specification and converter. The short pieces were composed for the examples. MuseScore 4 engraved the 3/4 piano image. The beam study was engraved with musicxml-layout. The mapping follows the public [MusicXML 4.0 reference](https://www.w3.org/2021/06/musicxml40/).
+
+## License
+
+The specification and documentation (`SPEC.md`, `README.md` and the example scores and images) are licensed under [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/). The converter, tests and scripts are licensed under the [MIT License](LICENSE).
