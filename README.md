@@ -2,7 +2,7 @@
 
 ScoreLanes writes each voice in a measure as one line of text. It is designed for reading, editing and predicting polyphonic scores with a limited token budget. The aim is to preserve the notation people use in everyday sheet music while making omissions measurable.
 
-**Draft 0.4** reads a defined subset of MusicXML 3.1 and 4.0 and exports MusicXML 4.0. Within that subset, conversion preserves written pitches, rhythm, voice and staff assignment, chord membership, octave-marked clefs, part transposition, ties, arbitrary tuplet ratios and nested group boundaries, stem directions, beam levels and hooks, complete-measure rests and right barlines. The examples below demonstrate the token savings for these scores. Coverage of a representative music collection is still unmeasured.
+**Draft 0.15** reads a defined subset of MusicXML 3.1 and 4.0 and exports MusicXML 4.0. Within that subset, conversion preserves written pitches, rhythm, voice and staff assignment, chord membership, octave-marked clefs, measure-entry changes of clef and shared time signature, part-wide key signature changes at measure entry or within a measure, part transposition, ties, closed same-lane slurs, arbitrary tuplet ratios and nested group boundaries, stem directions, beam levels and hooks including groups that span rests, complete-measure rests and numbered multiple-measure rests, right barlines, trills, turns, mordents, single-note tremolos, pre-note graces, printed one-measure repeats, repeat barlines, numbered endings, navigation directions, rehearsal marks, instruction text, printed tempos, fermatas on notes or rests, common dynamics and articulations, timed changes of clef, cue-sized typography, notehead shapes, additional right barline styles, partial measure lengths, closed hairpins and verse-aligned lyrics. The examples below demonstrate the token savings for these scores. Coverage of a representative music collection is still unmeasured.
 
 ![Two bars in 3/4. The upper staff has two voices and tied notes. The lower staff has a complete-measure rest followed by a dotted half rest.](examples/two-voices.png)
 
@@ -26,6 +26,12 @@ In the first two chords, the D stays tied while the other pitch changes. On the 
 ![Two bars of piano music with upward and downward stems and short secondary beam hooks](examples/beam-study.png)
 
 The upper voice starts with two sixteenths and an eighth. Their marks are `bb`, `ce`, `e`: both beams begin on the chord, the second beam ends on the next note, and the primary beam ends on the eighth. A short left-pointing hook in the first bar is `e<`; its right-pointing counterpart in the second bar is `b>`. [Read the complete score](examples/beam-study.scorelanes)
+
+An eighth rest inside the same beam group is written `r=1/8{beam=c}`. The continuation belongs to the rest's rhythmic position.
+
+### Key signature changes
+
+`P1 m3: key=-2` sets part 1 to two flats at the start of measure 3. `P1 m3: key@1/2=0` sets it to zero fifths half a whole note into the measure. The following notes keep their written pitch names and spelling. [Key signature syntax](SPEC.md#changes-of-key-signature)
 
 ### Tuplets
 
