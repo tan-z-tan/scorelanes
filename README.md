@@ -1,6 +1,13 @@
 # ScoreLanes
 
-ScoreLanes writes each voice in a measure as one line of text. It is designed for reading, editing and predicting polyphonic scores with a limited token budget. The aim is to preserve the notation people use in everyday sheet music while making omissions measurable.
+**Sheet music notation for the AI era.** ScoreLanes writes each voice of each measure as one line of text. Language models can read, write and edit it with about a quarter of the tokens of the same score in MusicXML, and it converts to and from MusicXML.
+
+- **Compact.** 3.8–4.2× fewer tokens than MusicXML in the examples below.
+- **Two-way MusicXML conversion.** Every supported feature survives a round trip through MusicXML 4.0. Anything outside the profile is reported with its location, never silently dropped.
+- **One spelling per score.** The canonical form gives recognition and generation models a stable target.
+- **Edits stay local.** One line per voice and measure, so a model can change a measure without rewriting the score.
+
+The aim is to preserve the notation people use in everyday sheet music while making omissions measurable.
 
 **Draft 0.15** reads a defined subset of MusicXML 3.1 and 4.0 and exports MusicXML 4.0. Within that subset, conversion preserves written pitches, rhythm, voice and staff assignment, chord membership, octave-marked clefs, measure-entry changes of clef and shared time signature, part-wide key signature changes at measure entry or within a measure, part transposition, ties, closed same-lane slurs, arbitrary tuplet ratios and nested group boundaries, stem directions, beam levels and hooks including groups that span rests, complete-measure rests and numbered multiple-measure rests, right barlines, trills, turns, mordents, single-note tremolos, pre-note graces, printed one-measure repeats, repeat barlines, numbered endings, navigation directions, rehearsal marks, instruction text, printed tempos, fermatas on notes or rests, common dynamics and articulations, timed changes of clef, cue-sized typography, notehead shapes, additional right barline styles, partial measure lengths, closed hairpins and verse-aligned lyrics. The examples below demonstrate the token savings for these scores. Coverage of a representative music collection is still unmeasured.
 
@@ -81,3 +88,5 @@ ScoreLanes develops the measure-and-voice organization of lanes-seq into a stand
 ## License
 
 The specification and documentation (`SPEC.md`, `README.md` and the example scores and images) are licensed under [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/). The converter, tests and scripts are licensed under the [MIT License](LICENSE).
+
+MusicXML is a registered trademark of MakeMusic, Inc. ScoreLanes is an independent project and is not affiliated with or endorsed by MakeMusic.
