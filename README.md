@@ -2,7 +2,7 @@
 
 **Sheet music notation for the AI era.** ScoreLanes writes each voice of each measure as one line of text. Language models can read, write and edit it with about a quarter of the tokens of the same score in MusicXML, and it converts to and from MusicXML.
 
-- **Compact.** 3.8–4.2× fewer tokens than MusicXML in the examples below.
+- **Compact.** 3.8–4.2× fewer tokens than MusicXML in the examples below. See also [Why not ABC?](#why-not-abc)
 - **Two-way MusicXML conversion.** Every supported feature survives a round trip through MusicXML 4.0. Anything outside the profile is reported with its location, never silently dropped.
 - **One spelling per score.** The canonical form gives recognition and generation models a stable target.
 - **Edits stay local.** One line per voice and measure, so a model can change a measure without rewriting the score.
@@ -68,18 +68,29 @@ The reference importer reports unsupported markup. For example, a feathered beam
 
 ## Token counts
 
-Both columns count the **complete score** with the same tokenizer. The MusicXML is the paired reference export with indentation, declaration and comments omitted. It includes explicit staff and voice values. The ScoreLanes input is its canonical multiline spelling. The script checks that the pair decodes to the same score before counting.
+Each column counts the **complete score** with the same tokenizer. The MusicXML is the paired reference export with indentation, declaration and comments omitted. It includes explicit staff and voice values. The ScoreLanes input is its canonical multiline spelling, and the script checks that it decodes to the same score as the MusicXML before counting. The ABC column counts a hand-written ABC 2.1 transcription of the same music ([beam study](examples/beam-study.abc), [two voices](examples/two-voices.abc), [flute and viola](examples/duet.abc)).
 
-| Original example | Tokenizer | ScoreLanes | Compact MusicXML |
-|---|---|---:|---:|
-| Piano, beam study | cl100k_base | 373 | 1,527 |
-| Piano, beam study | o200k_base | 374 | 1,543 |
-| Piano, two voices | cl100k_base | 207 | 877 |
-| Piano, two voices | o200k_base | 208 | 885 |
-| Flute and viola | cl100k_base | 198 | 746 |
-| Flute and viola | o200k_base | 199 | 748 |
+| Original example | Tokenizer | ScoreLanes | Compact MusicXML | ABC |
+|---|---|---:|---:|---:|
+| Piano, beam study | cl100k_base | 373 | 1,527 | 131 |
+| Piano, beam study | o200k_base | 374 | 1,543 | 131 |
+| Piano, two voices | cl100k_base | 207 | 877 | 106 |
+| Piano, two voices | o200k_base | 208 | 885 | 106 |
+| Flute and viola | cl100k_base | 198 | 746 | 76 |
+| Flute and viola | o200k_base | 199 | 748 | 75 |
 
-These are general-purpose text tokenizer counts. The compression ratio depends on the music, MusicXML writer and tokenizer. A model trained on score-specific tokens can be benchmarked separately. Reproduce the table with the optional benchmark dependency using `uv run --python 3.11 --with tiktoken==0.14.0 benchmark.py`.
+These are general-purpose text tokenizer counts. The ratios depend on the music, the writer and the tokenizer. A model trained on score-specific tokens can be benchmarked separately. Reproduce the table with the optional benchmark dependency using `uv run --python 3.11 --with tiktoken==0.14.0 benchmark.py`.
+
+## Why not ABC?
+
+ABC notation is about half the length of ScoreLanes in the examples above. ScoreLanes accepts that cost to keep four properties that matter when a model reads, writes or is trained on scores:
+
+- **Every token means the same thing wherever it appears.** `F#5=1/8` is an F-sharp eighth note regardless of the key signature, an earlier accidental in the bar, the unit length or the previous note. In ABC, the same `f` can sound F or F-sharp depending on the key and on accidentals earlier in the bar, and the same `f2` changes length when the `L:` header changes. In ABC a misread accidental changes the later notes of its bar and a misread header changes every later note; in ScoreLanes the damage stays in one event.
+- **One spelling per score.** ABC lets the writer choose the unit length, spacing, voice layout and beam grouping, so one page has many correct transcriptions. ScoreLanes defines a single canonical text, which gives a recognition or generation model one target instead of many.
+- **Measure-local lines.** ABC writes each voice as a stream through the piece and overlays voices on one staff with `&`. ScoreLanes gives each voice of each measure its own line, so a model can read or replace one measure of one voice without touching the rest.
+- **Two-way MusicXML conversion.** ScoreLanes records what MusicXML needs to reproduce the printed page, including stem directions, beam levels and hooks, tuplet brackets, one-measure repeats and key changes, and converts back to the same score. ABC has no standard way to write per-note stem directions or explicit beam levels.
+
+We measured spellings that would shorten ScoreLanes, such as carrying a duration over from the previous note, omitting stems that follow the default direction, durations in integer sixteenths, omitting part, staff and voice numbers when there is only one, omitting ordinary barlines and grouping beamed notes by adjacency. Together they reach about 1.1–1.4× the ABC length on these examples. Most of the saving comes from rules that omit a value when a condition holds, and a small change elsewhere in the score can then change many later tokens. Draft 0.15 keeps every value explicit.
 
 ## Origins
 
