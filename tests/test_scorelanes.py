@@ -3,7 +3,7 @@ from fractions import Fraction
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from scorelanes import FormatError, read_lanes, read_xml, write_lanes, write_xml
+from scorelanes import FormatError, __version__, read_lanes, read_xml, write_lanes, write_xml
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 PIANO = (EXAMPLES / "two-voices.scorelanes").read_text(encoding="utf-8")
@@ -107,6 +107,11 @@ class ScoreLanesTests(unittest.TestCase):
                          ("bar=final", "bar=unknown")]:
             with self.subTest(new=new), self.assertRaises(FormatError):
                 read_lanes(PIANO.replace(old, new))
+
+    def test_a_newer_version_than_the_converter_is_refused_by_name(self):
+        newer = f"scorelanes 0.{int(__version__.split('.')[1]) + 1}"
+        with self.assertRaisesRegex(FormatError, "newer than this converter"):
+            read_lanes(PIANO.replace("scorelanes 0.1", newer, 1))
 
 
 if __name__ == "__main__":

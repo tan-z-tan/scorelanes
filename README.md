@@ -9,7 +9,7 @@
 
 The aim is to preserve the notation people use in everyday sheet music while making omissions measurable.
 
-**Draft 0.15** reads a defined subset of MusicXML 3.1 and 4.0 and exports MusicXML 4.0. Within that subset, conversion preserves written pitches, rhythm, voice and staff assignment, chord membership, octave-marked clefs, measure-entry changes of clef and shared time signature, part-wide key signature changes at measure entry or within a measure, part transposition, ties, closed same-lane slurs, arbitrary tuplet ratios and nested group boundaries, stem directions, beam levels and hooks including groups that span rests, complete-measure rests and numbered multiple-measure rests, right barlines, trills, turns, mordents, single-note tremolos, pre-note graces, printed one-measure repeats, repeat barlines, numbered endings, navigation directions, rehearsal marks, instruction text, printed tempos, fermatas on notes or rests, common dynamics and articulations, timed changes of clef, cue-sized typography, notehead shapes, additional right barline styles, partial measure lengths, closed hairpins and verse-aligned lyrics. The examples below demonstrate the token savings for these scores. Coverage of a representative music collection is still unmeasured.
+**Current version: draft 0.15.** It reads a defined subset of MusicXML 3.1 and 4.0 and exports MusicXML 4.0. Within that subset, conversion preserves written pitches, rhythm, voice and staff assignment, chord membership, octave-marked clefs, measure-entry changes of clef and shared time signature, part-wide key signature changes at measure entry or within a measure, part transposition, ties, closed same-lane slurs, arbitrary tuplet ratios and nested group boundaries, stem directions, beam levels and hooks including groups that span rests, complete-measure rests and numbered multiple-measure rests, right barlines, trills, turns, mordents, single-note tremolos, pre-note graces, printed one-measure repeats, repeat barlines, numbered endings, navigation directions, rehearsal marks, instruction text, printed tempos, fermatas on notes or rests, common dynamics and articulations, timed changes of clef, cue-sized typography, notehead shapes, additional right barline styles, partial measure lengths, closed hairpins and verse-aligned lyrics. The examples below demonstrate the token savings for these scores. Coverage of a representative music collection is still unmeasured.
 
 ![Two bars in 3/4. The upper staff has two voices and tied notes. The lower staff has a complete-measure rest followed by a dotted half rest.](examples/two-voices.png)
 
@@ -53,6 +53,14 @@ In the tenor and clarinet example, the tenor uses `clefs=G2-1` for the treble cl
 ### Image training labels
 
 For an image transcription with instrument names hidden, `scorelanes_image.write_target(score)` generates one target spelling. A note at the ordinary treble C5 position is always written C5, even under an octave-marked treble clef. The clef carries the octave sign once. Instrument context can be attached when converting back to MusicXML. [Image transcription rules](SPEC.md#image-training-targets)
+
+## Versions
+
+The specification is a draft and grows one minor version at a time: each version adds features and keeps every earlier document valid. A document declares the earliest version that represents it on its first line, such as `scorelanes 0.15`, and the converter reads every version up to its own. Each release is tagged in this repository as `v0.<minor>`. The [version table](SPEC.md#versions) lists what each version adds.
+
+```sh
+python3 scorelanes.py --version
+```
 
 ## Try it
 

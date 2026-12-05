@@ -12,6 +12,10 @@ from math import lcm
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+#: The latest ScoreLanes version this converter reads and writes. It reads every earlier version too.
+__version__ = "0.15"
+LATEST_MINOR = int(__version__.split(".")[1])
+
 
 class FormatError(ValueError):
     """Invalid score or unsupported notation."""
@@ -996,9 +1000,10 @@ def ratio(value):
 
 def read_lanes(source):
     lines = [line.strip() for line in source.splitlines() if line.strip()]
-    header = re.fullmatch(r"scorelanes 0\.([1-9]|1[0-5])", lines[0]) if lines else None
+    header = re.fullmatch(r"scorelanes 0\.([1-9][0-9]*)", lines[0]) if lines else None
     require(header and len(lines) >= 3 and lines[1].startswith("time="), "expected ScoreLanes version and time header")
     version = int(header[1])
+    require(version <= LATEST_MINOR, f"ScoreLanes 0.{version} is newer than this converter ({__version__})")
     score = Score(lines[1][5:], {})
     # Resolve rests even when a noncanonical exchange file declares a change later.
     for line in lines[2:]:
@@ -2055,6 +2060,7 @@ def xml_text(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=f"ScoreLanes {__version__}")
     parser.add_argument("operation", choices=("to-xml", "from-xml"))
     parser.add_argument("input", type=Path)
     args = parser.parse_args()
